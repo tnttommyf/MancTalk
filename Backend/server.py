@@ -27,7 +27,7 @@ def translate():
     if not isinstance(text, str) or not 0 < len(text) <= 12000 or target not in ("de", "en") or not isinstance(style, str) or style not in STYLES or not isinstance(tone, str) or tone not in TONES:
         return jsonify(error="invalid request"), 400
     key = os.environ.get("GEMINI_API_KEY")
-    model = os.environ.get("GEMINI_MODEL")
+    model = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash") or "gemini-3.6-flash"
     if not key or not model:
         return jsonify(error="not configured"), 503
     instruction = (
