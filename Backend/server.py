@@ -38,6 +38,12 @@ def translate():
         "For German use natural German. Preserve protected names Movie, Muvy, Navy, Ruxy, Ruxxy, Cherry, Nicegram, MancTalk, Jürgen, Lisa, Mr, Mrs, Mrs Boobs. "
         "Translate Taschenwichser as Pocketwanker in English. Return only the translation."
     )
+    words = body.get("protectedWords", [])
+    if isinstance(words, list):
+        words = [w for w in words[:100] if isinstance(w, str) and 0 < len(w) <= 80]
+        if words:
+            import json
+            instruction += " Preserve these literal dictionary entries unchanged: " + json.dumps(words, ensure_ascii=False)
     try:
         response = requests.post(
             "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
