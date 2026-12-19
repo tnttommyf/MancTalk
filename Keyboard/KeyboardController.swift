@@ -6,6 +6,8 @@ final class KeyboardController: UIInputViewController {
     private var style = "Manchester Slang"
     private var tone = "Natürlich"
     private var target = "en"
+    private var capitalization = UserDefaults.standard.object(forKey: "capitalization") as? Bool ?? true
+    private var learning = UserDefaults.standard.object(forKey: "learning") as? Bool ?? true
     private var endpoint: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "" }
     private var token: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "token") ?? "" }
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
@@ -55,7 +57,8 @@ final class KeyboardController: UIInputViewController {
                 let s = String(letter)
                 row.addArrangedSubview(key(s.uppercased()) { [weak self] in
                     guard let self else { return }
-                    self.insert(self.uppercase ? s.uppercased() : s)
+                    let start = self.textDocumentProxy.documentContextBeforeInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    self.insert(self.uppercase || (self.capitalization && (start.isEmpty || start.hasSuffix(".") || start.hasSuffix("!") || start.hasSuffix("?"))) ? s.uppercased() : s)
                     self.uppercase = false
                 })
             }
@@ -200,7 +203,7 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func learnLastWord() {
-        guard let word = typed.split(separator: " ").last.map(String.init), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
+        guard learning, let word = typed.split(separator: " ").last.map(String.init), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
         let normalized = word.lowercased()
         if learned.count < 2000 || learned[normalized] != nil {
             learned[normalized, default: 0] += 1
@@ -241,9 +244,9 @@ final class KeyboardController: UIInputViewController {
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {
-                self.options(["Live", "Apostroph", "Korrektur", "Wörter"]) { [weak self] value in
+                self.options(["Live", "Apostroph", "Korrektur", "Wörter", "Großschrift", "Lernen"]) { [weak self] value in
                     guard let self else { return }
-                    if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
+                    if value == "Großschrift" { self.capitalization.toggle(); UserDefaults.standard.set(self.capitalization, forKey: "capitalization") } else if value == "Lernen" { self.learning.toggle(); UserDefaults.standard.set(self.learning, forKey: "learning") } else if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
                         guard let self else { return }
                         if option == "Lernen löschen" { self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
                         else if let last = self.lastCorrection, self.typed.hasSuffix(last.corrected + " "), self.textDocumentProxy.documentContextBeforeInput?.hasSuffix(last.corrected + " ") == true {
@@ -256,7 +259,7 @@ final class KeyboardController: UIInputViewController {
                             self.refresh()
                         }
                         self.menuRow.isHidden = true; self.menuTitle.isHidden = true
-                    }; return } else if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
+                    }; return } else if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } 
                     self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                     self.refresh()
                 }
