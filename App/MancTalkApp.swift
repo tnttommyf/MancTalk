@@ -9,11 +9,17 @@ import UIKit
 struct Home: View {
     @StateObject private var speech = Dictation()
     @State private var language = "de-DE"
+    @AppStorage("endpoint", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var endpoint = ""
+    @AppStorage("token", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var token = ""
     var body: some View {
         NavigationStack {
             Form {
                 Section("Tastatur") {
                     Text("Einstellungen → Allgemein → Tastatur → Tastaturen → MancTalk. Für Online-Übersetzung vollen Zugriff erlauben.")
+                }
+                Section("Server") {
+                    TextField("HTTPS Übersetzungs-URL", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("MancTalk Zugangscode", text: $token)
                 }
                 Section("Sprache zu Text") {
                     Picker("Sprache", selection: $language) {
