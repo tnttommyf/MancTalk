@@ -17,6 +17,7 @@ struct Home: View {
                 Section("Tastatur") {
                     Text("Einstellungen → Allgemein → Tastatur → Tastaturen → MancTalk. Für Online-Übersetzung vollen Zugriff erlauben.")
                 }
+                Section("Wörterbuch") { NavigationLink("Eigene Wörter verwalten") { DictionaryView() } }
                 Section("Server") {
                     TextField("HTTPS Übersetzungs-URL", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("MancTalk Zugangscode", text: $token)
@@ -102,4 +103,27 @@ struct Home: View {
         status = ""
         try? AVAudioSession.sharedInstance().setActive(false)
     }
+}
+
+struct DictionaryView: View {
+    private let store = UserDefaults(suiteName: "group.com.manctalk.shared")
+    @State private var words: [String] = UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? []
+    @State private var entry = ""
+    var body: some View {
+        List {
+            Section("Geschützte Wörter") {
+                TextField("Wort oder Name", text: $entry).autocorrectionDisabled()
+                Button("Hinzufügen") {
+                    let word = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !word.isEmpty, word.count <= 80, !words.contains(word) else { return }
+                    words.append(word)
+                    save()
+                    entry = ""
+                }
+                ForEach(words, id: \.self) { word in Text(word) }
+                    .onDelete { offsets in words.remove(atOffsets: offsets); save() }
+            }
+        }.navigationTitle("Wörterbuch").toolbar { EditButton() }
+    }
+    private func save() { store?.set(words, forKey: "protectedWords") }
 }
