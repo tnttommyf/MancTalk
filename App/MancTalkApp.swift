@@ -24,6 +24,12 @@ struct Home: View {
                     TextField("HTTPS Übersetzungs-URL", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("MancTalk Zugangscode", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button(checking ? "Prüfe …" : "Verbindung testen") { Task { await checkConnection() } }.disabled(checking || token.isEmpty)
+                    Button("Verbindung für Tastatur kopieren") {
+                        guard let data = try? JSONSerialization.data(withJSONObject: ["type": "MancTalkConnectionV1", "endpoint": endpoint, "token": token]),
+                              let config = String(data: data, encoding: .utf8) else { return }
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": config]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(90)])
+                        connectionStatus = "Kopiert. Tastatur öffnen → 🐝 → Einstellungen → Verbinden. 90 Sekunden gültig."
+                    }.disabled(token.isEmpty)
                     Text(connectionStatus).font(.caption)
                 }
                 Section("Sprache zu Text") {
