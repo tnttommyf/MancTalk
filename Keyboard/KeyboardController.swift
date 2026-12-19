@@ -13,6 +13,7 @@ final class KeyboardController: UIInputViewController {
     private let checker = UITextChecker()
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var lastCorrection: (original: String, corrected: String)?
+    private var customWords: [String] { UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? [] }
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"]
     private var live = true
     private var pending: Task<Void, Never>?
@@ -62,7 +63,7 @@ final class KeyboardController: UIInputViewController {
             key(".") { [weak self] in self?.insert(".") },
             key("⌫") { [weak self] in self?.erase() },
             key("↵") { [weak self] in self?.insert("\n") },
-            key("🎙") { [weak self] in self?.preview.text = "Diktat noch nicht verfügbar" }
+            key("🎙") { [weak self] in self?.preview.text = "Diktat in MancTalk-App starten, Text kopieren" }
         ])
         bottom.distribution = .fillEqually
         bottom.spacing = 3
@@ -73,7 +74,18 @@ final class KeyboardController: UIInputViewController {
         button.setTitle(title, for: .normal)
         button.setTitleColor(.white, for: .normal)
         button.backgroundColor = orange ? .systemOrange : UIColor(white: 0.28, alpha: 1)
-        button.layer.cornerRadius = 7
+        button.layer.cornerRadius = 9
+        button.layer.borderWidth = 1
+        button.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.65
+        button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        button.layer.shadowRadius = 2
+        let gloss = CAGradientLayer()
+        gloss.colors = [UIColor.white.withAlphaComponent(0.26).cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.28).cgColor]
+        gloss.cornerRadius = 9
+        gloss.frame = CGRect(x: 0, y: 0, width: 44, height: 40)
+        button.layer.insertSublayer(gloss, at: 0)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
@@ -180,7 +192,7 @@ final class KeyboardController: UIInputViewController {
     private func correctLastWord() {
         guard let word = typed.split(separator: " ").last.map(String.init),
               word.count > 2, word.allSatisfy({ $0.isLetter }),
-              !protectedWords.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
+              !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
         let range = NSRange(location: 0, length: (word as NSString).length)
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: target == "en" ? "de" : "en")
