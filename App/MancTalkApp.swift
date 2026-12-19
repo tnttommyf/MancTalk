@@ -9,7 +9,7 @@ import UIKit
 struct Home: View {
     @StateObject private var speech = Dictation()
     @State private var language = "de-DE"
-    @AppStorage("endpoint", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var endpoint = ""
+    @AppStorage("endpoint", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var endpoint = "https://tommyf.prod.page/translate"
     @AppStorage("token", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var token = ""
     var body: some View {
         NavigationStack {
