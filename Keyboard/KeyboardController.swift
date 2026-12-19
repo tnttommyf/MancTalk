@@ -6,7 +6,8 @@ final class KeyboardController: UIInputViewController {
     private var style = "Manchester Slang"
     private var tone = "Natürlich"
     private var target = "en"
-    private var endpoint = UserDefaults.standard.string(forKey: "endpoint") ?? ""
+    private var endpoint: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "" }
+    private var token: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "token") ?? "" }
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
     private var correction = true
     private let checker = UITextChecker()
@@ -117,6 +118,7 @@ final class KeyboardController: UIInputViewController {
                 req.httpMethod = "POST"
                 req.timeoutInterval = 15
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue("Bearer " + (self?.token ?? ""), forHTTPHeaderField: "Authorization")
                 req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone])
                 let (data, response) = try await URLSession.shared.data(for: req)
                 guard !Task.isCancelled, let self else { return }
