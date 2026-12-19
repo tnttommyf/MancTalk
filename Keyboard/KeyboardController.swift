@@ -8,7 +8,7 @@ final class KeyboardController: UIInputViewController {
     private var target = "en"
     private var capitalization = UserDefaults.standard.object(forKey: "capitalization") as? Bool ?? true
     private var learning = UserDefaults.standard.object(forKey: "learning") as? Bool ?? true
-    private var endpoint: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "" }
+    private var endpoint: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "https://tommyf.prod.page/translate" }
     private var token: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "token") ?? "" }
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
     private var correction = UserDefaults.standard.object(forKey: "correction") as? Bool ?? true
