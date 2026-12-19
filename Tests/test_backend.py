@@ -40,6 +40,10 @@ class BackendTests(unittest.TestCase):
         self.assertIn("gemini;dur=", result.headers["Server-Timing"])
         payload = session.return_value.post.call_args.kwargs["json"]
         self.assertEqual(payload["generationConfig"]["thinkingConfig"]["thinkingLevel"], "MINIMAL")
+        instruction = payload["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("Never add mate", instruction)
+        self.assertIn("Do not sound like a gangster", instruction)
+        self.assertIn("Hi, how are you?", instruction)
         self.assertEqual(fast_generation_config("unknown"), {})
 if __name__ == "__main__":
     unittest.main()
