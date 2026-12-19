@@ -11,6 +11,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.manctalk.app
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Sprache zu Text
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Diktat in Text umwandeln
     dependencies:
       - target: Keyboard
   Keyboard:
