@@ -9,6 +9,8 @@ private final class GlossKey: UIButton {
 }
 final class KeyboardController: UIInputViewController {
     private let stack = UIStackView()
+    private var preferredHeight: NSLayoutConstraint?
+    private var typingRows: [UIStackView] = []
     private let preview = UILabel()
     private var uppercase = false
     private var letterKeys: [(UIButton, String)] = []
@@ -66,10 +68,14 @@ final class KeyboardController: UIInputViewController {
         restoreConnection()
         view.backgroundColor = UIColor(white: 0.12, alpha: 1)
         stack.axis = .vertical
-        stack.spacing = 5
+        stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
+        let height = view.heightAnchor.constraint(equalToConstant: 264)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+        preferredHeight = height
         preview.text = "Auf Englisch …"
         preview.textColor = .white
         preview.numberOfLines = 2
@@ -84,6 +90,7 @@ final class KeyboardController: UIInputViewController {
         translate.widthAnchor.constraint(equalToConstant: 48).isActive = true
         let header = UIStackView(arrangedSubviews: [bee, preview, translate])
         header.spacing = 6
+        header.heightAnchor.constraint(equalToConstant: 40).isActive = true
         stack.addArrangedSubview(header)
         menuRow.axis = .horizontal
         menuRow.distribution = .fillEqually
@@ -100,6 +107,7 @@ final class KeyboardController: UIInputViewController {
             row.distribution = .fillEqually
             row.spacing = 4
             for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
+            typingRows.append(row)
             stack.addArrangedSubview(row)
         }
         let third = UIStackView()
@@ -116,6 +124,7 @@ final class KeyboardController: UIInputViewController {
             shift.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 1.5).isActive = true
             back.widthAnchor.constraint(equalTo: shift.widthAnchor).isActive = true
         }
+        typingRows.append(third)
         stack.addArrangedSubview(third)
         let nums = key("123") { [weak self] in self?.symbols() }
         let emoji = key("😊") { [weak self] in self?.emojiMenu() }
@@ -128,8 +137,19 @@ final class KeyboardController: UIInputViewController {
         emoji.widthAnchor.constraint(equalTo: nums.widthAnchor).isActive = true
         enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.24).isActive = true
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        typingRows.append(bottom)
         stack.addArrangedSubview(bottom)
+        if let first = typingRows.first {
+            for row in typingRows.dropFirst() { row.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
+        }
         syncCase()
+    }
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let compact = traitCollection.verticalSizeClass == .compact
+        let menuVisible = !menuRow.isHidden
+        let desired: CGFloat = compact ? (menuVisible ? 306 : 246) : (menuVisible ? 370 : 264)
+        if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
@@ -181,7 +201,9 @@ final class KeyboardController: UIInputViewController {
         gloss.cornerRadius = 9
         gloss.frame = button.bounds
         button.layer.insertSublayer(gloss, at: 0)
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 39)
+        minimum.priority = .defaultHigh
+        minimum.isActive = true
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
     }
@@ -315,7 +337,11 @@ final class KeyboardController: UIInputViewController {
             button.titleLabel?.numberOfLines = 0
             button.titleLabel?.textAlignment = .center
             button.titleLabel?.font = .systemFont(ofSize: main ? 13 : 11, weight: .semibold)
-            if main { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true }
+            if main {
+                let menuHeight = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 76)
+                menuHeight.priority = .defaultHigh
+                menuHeight.isActive = true
+            }
             menuRow.addArrangedSubview(button)
         }
     }
