@@ -1,0 +1,9 @@
+.git
+App
+Keyboard
+Tests
+.github
+*.entitlements
+*.xcodeproj
+.env
+.env.*
