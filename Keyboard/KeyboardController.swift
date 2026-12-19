@@ -15,6 +15,7 @@ final class KeyboardController: UIInputViewController {
     private var deleteTimer: Timer?
     private var typingRows: [UIStackView] = []
     private let preview = UILabel()
+    private var emojiSuggestionKey: UIButton?
     private var uppercase = false
     private var letterKeys: [(UIButton, String)] = []
     private var shiftKey: UIButton?
@@ -89,6 +90,7 @@ final class KeyboardController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         fetchDictionary(force: true)
+        updateEmojiSuggestion()
     }
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","borh","Mr","Mrs","Mrs Boobs"]
     private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
@@ -129,7 +131,15 @@ final class KeyboardController: UIInputViewController {
         let translate = key("⇄", orange: true) { [weak self] in self?.applyTranslation() }
         bee.widthAnchor.constraint(equalToConstant: 40).isActive = true
         translate.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        let header = UIStackView(arrangedSubviews: [bee, preview, translate])
+        let suggestion = key("🙂") { [weak self] in self?.acceptEmojiSuggestion() }
+        suggestion.titleLabel?.font = .systemFont(ofSize: 24)
+        suggestion.accessibilityLabel = "Emoji-Vorschlag"
+        suggestion.isHidden = true
+        let suggestionWidth = suggestion.widthAnchor.constraint(equalToConstant: 42)
+        suggestionWidth.priority = UILayoutPriority(999)
+        suggestionWidth.isActive = true
+        emojiSuggestionKey = suggestion
+        let header = UIStackView(arrangedSubviews: [bee, preview, suggestion, translate])
         header.spacing = 6
         header.heightAnchor.constraint(equalToConstant: 42).isActive = true
         stack.addArrangedSubview(header)
@@ -295,6 +305,38 @@ final class KeyboardController: UIInputViewController {
         undo = nil
         clipboardMode = false
     }
+    private func currentEmojiSuggestion() -> EmojiSuggestions.Match? {
+        guard let before = textDocumentProxy.documentContextBeforeInput else { return nil }
+        return EmojiSuggestions.match(before: before,
+                                      after: textDocumentProxy.documentContextAfterInput ?? "",
+                                      selected: textDocumentProxy.selectedText)
+    }
+    private func updateEmojiSuggestion() {
+        guard let button = emojiSuggestionKey else { return }
+        guard !clipboardMode, let match = currentEmojiSuggestion() else {
+            button.isHidden = true
+            return
+        }
+        button.setTitle(match.emoji, for: .normal)
+        button.accessibilityLabel = "Emoji-Vorschlag " + match.emoji
+        button.isHidden = false
+    }
+    private func acceptEmojiSuggestion() {
+        guard !clipboardMode, let match = currentEmojiSuggestion(),
+              emojiSuggestionKey?.title(for: .normal) == match.emoji,
+              textDocumentProxy.documentContextBeforeInput?.hasSuffix(match.suffix) == true else {
+            updateEmojiSuggestion()
+            return
+        }
+        beginEditing()
+        guard textDocumentProxy.documentContextBeforeInput?.hasSuffix(match.suffix) == true else {
+            finishEditing()
+            return
+        }
+        for _ in match.suffix { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(match.replacement)
+        finishEditing()
+    }
     private func finishEditing() {
         changingDraft = false
         syncCase()
@@ -342,6 +384,7 @@ final class KeyboardController: UIInputViewController {
         super.textDidChange(textInput)
         ensureDocument()
         syncCase()
+        if !changingDraft { updateEmojiSuggestion() }
         guard draftActive, !changingDraft, !clipboardMode else { return }
         guard visibleDraft() != typed else { return }
         undo = nil
@@ -352,6 +395,7 @@ final class KeyboardController: UIInputViewController {
         requestRevision = UUID()
         translated = nil
         ensureDocument()
+        updateEmojiSuggestion()
         guard draftActive else { preview.text = "Auf Englisch …"; return }
         guard let current = visibleDraft() else {
             preview.text = "Textauswahl aufheben"; return
@@ -510,6 +554,7 @@ final class KeyboardController: UIInputViewController {
     private func correctLastWord() {
         guard dictionaryTask == nil, let word = typed.split(separator: " ").last.map(String.init),
               word.count > 2, word.allSatisfy({ $0.isLetter }),
+              EmojiSuggestions.match(before: word) == nil,
               lastCorrection?.original.caseInsensitiveCompare(word) != .orderedSame,
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
@@ -571,6 +616,7 @@ final class KeyboardController: UIInputViewController {
                     self.preview.text = "Zugangscode: Einstellungen → Verbinden"; return
                 }
                 self.clipboardMode = true
+                self.updateEmojiSuggestion()
                 self.request(text, clipboard: true)
             } else {
                 self.options(["Verbinden", "Diktat", "Live", "➡"]) { [weak self] value in
