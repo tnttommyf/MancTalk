@@ -9,6 +9,8 @@ import UIKit
 struct Home: View {
     @StateObject private var speech = Dictation()
     @State private var language = "de-DE"
+    @State private var connectionStatus = ""
+    @State private var checking = false
     @AppStorage("endpoint", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var endpoint = "https://tommyf.prod.page/translate"
     @AppStorage("token", store: UserDefaults(suiteName: "group.com.manctalk.shared")) private var token = ""
     var body: some View {
@@ -20,7 +22,9 @@ struct Home: View {
                 Section("Wörterbuch") { NavigationLink("Eigene Wörter verwalten") { DictionaryView() } }
                 Section("Server") {
                     TextField("HTTPS Übersetzungs-URL", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("MancTalk Zugangscode", text: $token)
+                    SecureField("MancTalk Zugangscode", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(checking ? "Prüfe …" : "Verbindung testen") { Task { await checkConnection() } }.disabled(checking || token.isEmpty)
+                    Text(connectionStatus).font(.caption)
                 }
                 Section("Sprache zu Text") {
                     Picker("Sprache", selection: $language) {
@@ -35,7 +39,26 @@ struct Home: View {
                     Text(speech.status).font(.caption)
                 }
             }.navigationTitle("🐝 MancTalk")
+                .tint(.orange)
         }
+    }
+    @MainActor private func checkConnection() async {
+        guard let url = URL(string: endpoint), url.scheme == "https" else { connectionStatus = "Ungültige Serveradresse"; return }
+        checking = true
+        defer { checking = false }
+        do {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 15
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["text":"Guten Morgen!", "target":"en", "style":"Manchester Slang", "tone":"Natürlich"])
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200, let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any], let result = obj["translation"] as? String {
+                connectionStatus = "Verbunden ✓ – " + result
+            } else { connectionStatus = code == 401 ? "Zugangscode prüfen" : "Serverfehler: " + String(code) }
+        } catch { connectionStatus = "Verbindung fehlgeschlagen" }
     }
 }
 @MainActor final class Dictation: ObservableObject {
