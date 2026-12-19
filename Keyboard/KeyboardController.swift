@@ -73,7 +73,7 @@ final class KeyboardController: UIInputViewController {
             key(".") { [weak self] in self?.insert(".") },
             key("⌫") { [weak self] in self?.erase() },
             key("↵") { [weak self] in self?.insert("\n") },
-            key("🎙") { [weak self] in self?.preview.text = "Diktat in MancTalk-App starten, Text kopieren" }
+            key("🎙") { [weak self] in self?.captureDraft() }
         ])
         bottom.distribution = .fillEqually
         bottom.spacing = 3
@@ -99,6 +99,21 @@ final class KeyboardController: UIInputViewController {
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
+    }
+    // Import a visible draft explicitly, including text entered by system dictation.
+    // Never delete text outside the verified visible context.
+    private func captureDraft() {
+        guard textDocumentProxy.selectedText == nil,
+              let before = textDocumentProxy.documentContextBeforeInput,
+              !before.isEmpty,
+              (textDocumentProxy.documentContextAfterInput ?? "").isEmpty else {
+            preview.text = "Cursor ans Textende setzen"
+            return
+        }
+        typed = before
+        clipboardMode = false
+        undo = nil
+        refresh()
     }
     private func insert(_ value: String) {
         if value == " " { if correction { correctLastWord() }; learnLastWord() }
