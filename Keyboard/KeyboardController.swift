@@ -111,11 +111,11 @@ final class KeyboardController: UIInputViewController {
         restoreConnection()
         view.backgroundColor = UIColor(red: 0.075, green: 0.08, blue: 0.095, alpha: 1)
         stack.axis = .vertical
-        stack.spacing = 9
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        let height = view.heightAnchor.constraint(equalToConstant: 318)
+        let height = view.heightAnchor.constraint(equalToConstant: 270)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         preferredHeight = height
@@ -141,7 +141,7 @@ final class KeyboardController: UIInputViewController {
         emojiSuggestionKey = suggestion
         let header = UIStackView(arrangedSubviews: [bee, preview, suggestion, translate])
         header.spacing = 6
-        header.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        header.heightAnchor.constraint(equalToConstant: 39).isActive = true
         stack.addArrangedSubview(header)
         menuRow.axis = .horizontal
         menuRow.distribution = .fillEqually
@@ -185,14 +185,18 @@ final class KeyboardController: UIInputViewController {
         let emoji = key("😊") { [weak self] in self?.emojiMenu() }
         let space = key("DE EN") { [weak self] in self?.insert(" ") }
         let enter = key("↵") { [weak self] in self?.insert("\n") }
+        nums.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+        emoji.titleLabel?.font = .systemFont(ofSize: 19)
+        space.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        enter.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
         let bottom = UIStackView(arrangedSubviews: [nums, emoji, space, enter])
         bottom.distribution = .fill
         bottom.spacing = 6
-        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.115).isActive = true
+        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.105).isActive = true
         emoji.widthAnchor.constraint(equalTo: nums.widthAnchor).isActive = true
-        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.24).isActive = true
+        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.22).isActive = true
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        typingRows.append(bottom)
+        bottom.heightAnchor.constraint(equalToConstant: 43).isActive = true
         stack.addArrangedSubview(bottom)
         if let first = typingRows.first {
             for row in typingRows.dropFirst() { row.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
@@ -203,7 +207,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillLayoutSubviews()
         let compact = traitCollection.verticalSizeClass == .compact
         let menuVisible = !menuRow.isHidden
-        let desired: CGFloat = compact ? (menuVisible ? 320 : 258) : (menuVisible ? 424 : 318)
+        let desired: CGFloat = compact ? (menuVisible ? 312 : 246) : (menuVisible ? 376 : 270)
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
