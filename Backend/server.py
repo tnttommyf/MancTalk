@@ -1,5 +1,7 @@
 import os
 import secrets
+import threading
+import time
 import requests
 from flask import Flask, request, jsonify
 
@@ -7,6 +9,20 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 65536
 STYLES = {"Manchester Slang", "Normal Britisch", "Formell"}
 TONES = {"Natürlich", "Flirty", "Banter", "Romantisch", "Frech & direkt"}
+_http = threading.local()
+
+def http_session():
+    if not hasattr(_http, "session"):
+        _http.session = requests.Session()
+    return _http.session
+
+def fast_generation_config(model):
+    # Translation needs minimal reasoning. Leave unknown model configurations intact.
+    if model.startswith(("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview")):
+        return {"thinkingConfig": {"thinkingLevel": "MINIMAL", "includeThoughts": False}}
+    if model.startswith(("gemini-3.7-flash", "gemini-3.8-flash")):
+        return {"thinkingConfig": {"thinkingLevel": "LOW", "includeThoughts": False}}
+    return {}
 
 @app.get("/health")
 def health():
@@ -44,18 +60,25 @@ def translate():
         if words:
             import json
             instruction += " Preserve these literal dictionary entries unchanged: " + json.dumps(words, ensure_ascii=False)
+    payload = {"systemInstruction": {"parts": [{"text": instruction}]}, "contents": [{"parts": [{"text": text}]}]}
+    config = fast_generation_config(model)
+    if config:
+        payload["generationConfig"] = config
+    started = time.monotonic()
     try:
-        response = requests.post(
+        response = http_session().post(
             "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
             headers={"x-goog-api-key": key},
-            json={"systemInstruction": {"parts": [{"text": instruction}]}, "contents": [{"parts": [{"text": text}]}]},
-            timeout=12,
+            json=payload,
+            timeout=(3, 12),
         )
         response.raise_for_status()
-        result = "".join(p.get("text", "") for p in response.json()["candidates"][0]["content"]["parts"]).strip()
+        result = "".join(p.get("text", "") for p in response.json()["candidates"][0]["content"]["parts"] if not p.get("thought")).strip()
         if not result:
             raise ValueError()
-        return jsonify(translation=result)
+        reply = jsonify(translation=result)
+        reply.headers["Server-Timing"] = "gemini;dur=%.0f" % ((time.monotonic() - started) * 1000)
+        return reply
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
         return jsonify(error="translation unavailable"), 502
 

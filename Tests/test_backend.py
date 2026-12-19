@@ -3,7 +3,7 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../Backend"))
-from server import app
+from server import app, fast_generation_config
 
 class BackendTests(unittest.TestCase):
     def setUp(self):
@@ -16,5 +16,17 @@ class BackendTests(unittest.TestCase):
     @patch.dict(os.environ, {"MANCTALK_TOKEN": "test"})
     def test_validation(self):
         self.assertEqual(self.client.post("/translate", json={}, headers={"Authorization":"Bearer test"}).status_code, 400)
+    @patch.dict(os.environ, {"MANCTALK_TOKEN": "test", "GEMINI_API_KEY": "test-key", "GEMINI_MODEL": "gemini-3.6-flash"})
+    @patch("server.http_session")
+    def test_fast_translation(self, session):
+        response = session.return_value.post.return_value
+        response.json.return_value = {"candidates": [{"content": {"parts": [{"text": "hidden", "thought": True}, {"text": "Morning!"}]}}]}
+        result = self.client.post("/translate", json={"text":"Guten Morgen!", "target":"en", "style":"Manchester Slang", "tone":"Natürlich"}, headers={"Authorization":"Bearer test"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["translation"], "Morning!")
+        self.assertIn("gemini;dur=", result.headers["Server-Timing"])
+        payload = session.return_value.post.call_args.kwargs["json"]
+        self.assertEqual(payload["generationConfig"]["thinkingConfig"]["thinkingLevel"], "MINIMAL")
+        self.assertEqual(fast_generation_config("unknown"), {})
 if __name__ == "__main__":
     unittest.main()
