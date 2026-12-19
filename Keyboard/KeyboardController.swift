@@ -63,6 +63,10 @@ final class KeyboardController: UIInputViewController {
     private let menuRow = UIStackView()
     private let menuTitle = UILabel()
     private var typed = ""
+    private var draftDocument: UUID?
+    private var draftActive = false
+    private var changingDraft = false
+    private var requestRevision = UUID()
     private var clipboardMode = false
     private var clipboardTranslation: String?
     override func viewDidLoad() {
@@ -215,27 +219,58 @@ final class KeyboardController: UIInputViewController {
     }
     // Import a visible draft explicitly, including text entered by system dictation.
     // Never delete text outside the verified visible context.
+    private func ensureDocument() {
+        let id = textDocumentProxy.documentIdentifier
+        guard draftDocument != id else { return }
+        draftDocument = id
+        draftActive = false
+        pending?.cancel()
+        requestRevision = UUID()
+        typed = ""
+        translated = nil
+        undo = nil
+        lastCorrection = nil
+        clipboardMode = false
+        preview.text = "Auf Englisch …"
+    }
+    private func visibleDraft() -> String? {
+        let proxy = textDocumentProxy
+        if let selected = proxy.selectedText, !selected.isEmpty { return nil }
+        let before = proxy.documentContextBeforeInput
+        let after = proxy.documentContextAfterInput
+        if before == nil && after == nil && proxy.hasText { return nil }
+        return (before ?? "") + (after ?? "")
+    }
+    private var cursorAtEnd: Bool {
+        (textDocumentProxy.documentContextAfterInput ?? "").isEmpty
+    }
     private func captureDraft() {
-        guard textDocumentProxy.selectedText == nil,
-              let before = textDocumentProxy.documentContextBeforeInput,
-              !before.isEmpty,
-              (textDocumentProxy.documentContextAfterInput ?? "").isEmpty else {
-            preview.text = "Cursor ans Textende setzen"
-            return
-        }
-        typed = before
+        ensureDocument()
+        draftActive = true
         clipboardMode = false
         undo = nil
         refresh()
     }
-    private func insert(_ value: String) {
-        if value == " " { if correction { correctLastWord() }; learnLastWord() }
-        textDocumentProxy.insertText(value)
-        typed += value
-        syncCase()
+    private func beginEditing() {
+        ensureDocument()
+        draftActive = true
+        pending?.cancel()
+        requestRevision = UUID()
+        changingDraft = true
+        typed = visibleDraft() ?? typed
         undo = nil
         clipboardMode = false
+    }
+    private func finishEditing() {
+        changingDraft = false
+        syncCase()
         refresh()
+    }
+    private func insert(_ value: String) {
+        beginEditing()
+        if value == " " && cursorAtEnd { if correction { correctLastWord() }; learnLastWord() }
+        textDocumentProxy.insertText(value)
+        finishEditing()
     }
     @objc private func holdDelete(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
@@ -265,29 +300,36 @@ final class KeyboardController: UIInputViewController {
         super.viewWillDisappear(animated)
     }
     private func erase() {
+        beginEditing()
         textDocumentProxy.deleteBackward()
-        if !typed.isEmpty { typed.removeLast() }
-        syncCase()
-        undo = nil
-        clipboardMode = false
-        refresh()
+        finishEditing()
     }
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        ensureDocument()
         syncCase()
-        if !typed.isEmpty && textDocumentProxy.documentContextBeforeInput?.hasSuffix(typed) != true {
-            pending?.cancel(); translated = nil; undo = nil; typed = ""
-            if !clipboardMode { preview.text = "Auf Englisch …" }
-        }
+        guard draftActive, !changingDraft, !clipboardMode else { return }
+        guard visibleDraft() != typed else { return }
+        undo = nil
+        refresh()
     }
     private func refresh() {
         pending?.cancel()
+        requestRevision = UUID()
         translated = nil
-        guard live, !typed.isEmpty else { preview.text = "Auf Englisch …"; return }
-        guard textDocumentProxy.documentContextBeforeInput?.hasSuffix(typed) == true else {
-            typed = ""; preview.text = "Textkontext geändert"; return
+        ensureDocument()
+        guard draftActive else { preview.text = "Auf Englisch …"; return }
+        guard let current = visibleDraft() else {
+            preview.text = "Textauswahl aufheben"; return
         }
-        request(typed, clipboard: false)
+        typed = current
+        guard live, !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            preview.text = "Auf Englisch …"; return
+        }
+        if let undo, current == undo.result {
+            preview.text = "⇄ Original wiederherstellen"; return
+        }
+        request(current, clipboard: false)
     }
     // Copied messages can be either German or English. Detect locally, then translate to the other language.
     private func clipboardTarget(_ source: String) -> String {
@@ -302,6 +344,9 @@ final class KeyboardController: UIInputViewController {
     private func request(_ source: String, clipboard: Bool) {
         pending?.cancel()
         translated = nil
+        let revision = UUID()
+        requestRevision = revision
+        let document = textDocumentProxy.documentIdentifier
         guard hasFullAccess, let url = URL(string: endpoint), url.scheme == "https", url.host != nil else {
             preview.text = "Backend noch nicht verbunden"; return
         }
@@ -312,14 +357,17 @@ final class KeyboardController: UIInputViewController {
         pending = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: 350_000_000)
+                guard let self, self.requestRevision == revision, self.textDocumentProxy.documentIdentifier == document else { return }
+                if !clipboard, self.visibleDraft() != source { self.refresh(); return }
                 var req = URLRequest(url: url)
                 req.httpMethod = "POST"
                 req.timeoutInterval = 15
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue("Bearer " + (self?.token ?? ""), forHTTPHeaderField: "Authorization")
-                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self?.customWords ?? []])
+                req.setValue("Bearer " + self.token, forHTTPHeaderField: "Authorization")
+                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self.customWords])
                 let (data, response) = try await URLSession.shared.data(for: req)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, self.requestRevision == revision, self.textDocumentProxy.documentIdentifier == document else { return }
+                if !clipboard, self.visibleDraft() != source { self.refresh(); return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard status == 200 else {
                     self.preview.text = (status == 401 || status == 403) ? "Zugangscode prüfen" : "Serverfehler (\(status))"
@@ -344,25 +392,35 @@ final class KeyboardController: UIInputViewController {
                     }
                 }
             } catch {
-                if !Task.isCancelled { self?.preview.text = "Übersetzung nicht verfügbar" }
+                if !Task.isCancelled, self?.requestRevision == revision { self?.preview.text = "Übersetzung nicht verfügbar" }
             }
         }
     }
     private func applyTranslation() {
-        guard !clipboardMode else { return }
-        if let old = undo, textDocumentProxy.documentContextBeforeInput?.hasSuffix(old.result) == true {
+        ensureDocument()
+        guard !clipboardMode, draftActive else { return }
+        guard cursorAtEnd else { preview.text = "Cursor ans Textende setzen"; return }
+        guard let actual = visibleDraft() else { return }
+        if let old = undo, actual == old.result {
+            pending?.cancel()
+            requestRevision = UUID()
+            changingDraft = true
             for _ in old.result { textDocumentProxy.deleteBackward() }
             textDocumentProxy.insertText(old.source)
-            typed = old.source
+            changingDraft = false
             undo = nil
+            typed = old.source
             refresh()
             return
         }
-        guard let value = translated, typed == value.source,
-              textDocumentProxy.documentContextBeforeInput?.hasSuffix(value.source) == true else { return }
+        guard let value = translated, actual == value.source,
+              textDocumentProxy.documentContextBeforeInput == value.source else { refresh(); return }
         pending?.cancel()
+        requestRevision = UUID()
+        changingDraft = true
         for _ in value.source { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(value.result)
+        changingDraft = false
         typed = value.result
         undo = value
         translated = nil
@@ -418,16 +476,36 @@ final class KeyboardController: UIInputViewController {
     private func correctLastWord() {
         guard let word = typed.split(separator: " ").last.map(String.init),
               word.count > 2, word.allSatisfy({ $0.isLetter }),
+              lastCorrection?.original.caseInsensitiveCompare(word) != .orderedSame,
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
         let range = NSRange(location: 0, length: (word as NSString).length)
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: target == "en" ? "de" : "en")
         guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: target == "en" ? "de" : "en")?.first, guess != word else { return }
-        guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }) else { return }
+        guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }),
+              isCloseCorrection(word, guess) else { return }
         for _ in word { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(guess)
         typed = String(typed.dropLast(word.count)) + guess
         lastCorrection = (word, guess)
+    }
+    private func isCloseCorrection(_ original: String, _ candidate: String) -> Bool {
+        let a = Array(original.lowercased()), b = Array(candidate.lowercased())
+        guard abs(a.count - b.count) <= 1 else { return false }
+        if a.count == b.count {
+            let mismatch = a.indices.filter { a[$0] != b[$0] }
+            if mismatch.count <= 1 { return true }
+            return mismatch.count == 2 && mismatch[1] == mismatch[0] + 1 &&
+                a[mismatch[0]] == b[mismatch[1]] && a[mismatch[1]] == b[mismatch[0]]
+        }
+        let short = a.count < b.count ? a : b
+        let long = a.count < b.count ? b : a
+        for index in long.indices {
+            var copy = long
+            copy.remove(at: index)
+            if copy == short { return true }
+        }
+        return false
     }
     private func menu() {
         if !menuRow.isHidden { menuRow.isHidden = true; menuTitle.isHidden = true; return }
