@@ -20,6 +20,7 @@ final class KeyboardController: UIInputViewController {
     private var translated: (source: String, result: String)?
     private var undo: (source: String, result: String)?
     private let menuRow = UIStackView()
+    private let menuTitle = UILabel()
     private var typed = ""
     private var clipboardMode = false
     override func viewDidLoad() {
@@ -39,6 +40,12 @@ final class KeyboardController: UIInputViewController {
         menuRow.axis = .horizontal
         menuRow.distribution = .fillEqually
         menuRow.isHidden = true
+        menuTitle.text = "🐝 MancTalk"
+        menuTitle.textAlignment = .center
+        menuTitle.font = .boldSystemFont(ofSize: 20)
+        menuTitle.textColor = .white
+        menuTitle.isHidden = true
+        stack.addArrangedSubview(menuTitle)
         stack.addArrangedSubview(menuRow)
         for letters in ["qwertzuiopü", "asdfghjklöä", "yxcvbnmß"] {
             let row = UIStackView()
@@ -170,13 +177,24 @@ final class KeyboardController: UIInputViewController {
     private func options(_ values: [String], select: @escaping (String) -> Void) {
         menuRow.arrangedSubviews.forEach { menuRow.removeArrangedSubview($0); $0.removeFromSuperview() }
         menuRow.isHidden = false
-        for value in values { menuRow.addArrangedSubview(key(value) { select(value) }) }
+        menuTitle.isHidden = false
+        menuRow.spacing = 5
+        let main = values == ["Sprachstil", "Kopiert", "Einstellungen"]
+        for value in values {
+            let labels = ["Sprachstil": "🇬🇧\nSprachstil\nStil & Stimmung", "Kopiert": "📋\nKopiert\nText übersetzen", "Einstellungen": "⚙️\nEinstellungen\nTastatur anpassen"]
+            let button = key(main ? (labels[value] ?? value) : value, orange: main && value == "Sprachstil") { select(value) }
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.textAlignment = .center
+            button.titleLabel?.font = .systemFont(ofSize: main ? 13 : 11, weight: .semibold)
+            if main { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true }
+            menuRow.addArrangedSubview(button)
+        }
     }
     private func emojiMenu() {
         options(["😂","❤️","😘","🥰","👍","🐝","😊","➡"]) { [weak self] value in
             if value == "➡" {
                 self?.options(["🔥","😎","🙈","🤣","😢","😍","🎬","✕"]) { [weak self] emoji in
-                    if emoji == "✕" { self?.menuRow.isHidden = true } else { self?.insert(emoji) }
+                    if emoji == "✕" { self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true } else { self?.insert(emoji) }
                 }
             } else { self?.insert(value) }
         }
@@ -204,7 +222,7 @@ final class KeyboardController: UIInputViewController {
         lastCorrection = (word, guess)
     }
     private func menu() {
-        if !menuRow.isHidden { menuRow.isHidden = true; return }
+        if !menuRow.isHidden { menuRow.isHidden = true; menuTitle.isHidden = true; return }
         options(["Sprachstil", "Kopiert", "Einstellungen"]) { [weak self] choice in
             guard let self else { return }
             if choice == "Sprachstil" {
@@ -213,17 +231,17 @@ final class KeyboardController: UIInputViewController {
                     self.style = style
                     self.options(["Natürlich", "Flirty", "Banter", "Romantisch", "Frech & direkt"]) { [weak self] tone in
                         self?.tone = tone
-                        self?.menuRow.isHidden = true
+                        self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true
                         self?.refresh()
                     }
                 }
             } else if choice == "Kopiert" {
-                self.menuRow.isHidden = true
+                self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                 guard let text = UIPasteboard.general.string, !text.isEmpty else { self.preview.text = "Zwischenablage leer"; return }
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {
-                self.options(["DE → EN", "EN → DE", "Live", "Apostroph", "Korrektur", "Wörter"]) { [weak self] value in
+                self.options(["Live", "Apostroph", "Korrektur", "Wörter"]) { [weak self] value in
                     guard let self else { return }
                     if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
                         guard let self else { return }
@@ -237,9 +255,9 @@ final class KeyboardController: UIInputViewController {
                             self.lastCorrection = nil
                             self.refresh()
                         }
-                        self.menuRow.isHidden = true
+                        self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                     }; return } else if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
-                    self.menuRow.isHidden = true
+                    self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                     self.refresh()
                 }
             }
