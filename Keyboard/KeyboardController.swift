@@ -1,11 +1,12 @@
 import UIKit
 import Security
 import NaturalLanguage
-private final class GlossKey: UIButton {
-    let shine = CAGradientLayer()
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        shine.frame = bounds
+private final class MatteKey: UIButton {
+    var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? restingColor.withAlphaComponent(0.65) : restingColor
+        }
     }
 }
 final class KeyboardController: UIInputViewController {
@@ -106,13 +107,13 @@ final class KeyboardController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         restoreConnection()
-        view.backgroundColor = UIColor(white: 0.12, alpha: 1)
+        view.backgroundColor = UIColor(red: 0.075, green: 0.08, blue: 0.095, alpha: 1)
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = 9
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        let height = view.heightAnchor.constraint(equalToConstant: 296)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
+        let height = view.heightAnchor.constraint(equalToConstant: 318)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         preferredHeight = height
@@ -130,7 +131,7 @@ final class KeyboardController: UIInputViewController {
         translate.widthAnchor.constraint(equalToConstant: 48).isActive = true
         let header = UIStackView(arrangedSubviews: [bee, preview, translate])
         header.spacing = 6
-        header.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        header.heightAnchor.constraint(equalToConstant: 42).isActive = true
         stack.addArrangedSubview(header)
         menuRow.axis = .horizontal
         menuRow.distribution = .fillEqually
@@ -145,13 +146,13 @@ final class KeyboardController: UIInputViewController {
         for letters in ["qwertzuiopü", "asdfghjklöä"] {
             let row = UIStackView()
             row.distribution = .fillEqually
-            row.spacing = 3
+            row.spacing = 5
             for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
             typingRows.append(row)
             stack.addArrangedSubview(row)
         }
         let third = UIStackView()
-        third.spacing = 3
+        third.spacing = 5
         let shift = key("⇧") { [weak self] in self?.toggleShift() }
         shiftKey = shift
         third.addArrangedSubview(shift)
@@ -176,7 +177,7 @@ final class KeyboardController: UIInputViewController {
         let enter = key("↵") { [weak self] in self?.insert("\n") }
         let bottom = UIStackView(arrangedSubviews: [nums, emoji, space, enter])
         bottom.distribution = .fill
-        bottom.spacing = 4
+        bottom.spacing = 6
         nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.115).isActive = true
         emoji.widthAnchor.constraint(equalTo: nums.widthAnchor).isActive = true
         enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.24).isActive = true
@@ -192,7 +193,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillLayoutSubviews()
         let compact = traitCollection.verticalSizeClass == .compact
         let menuVisible = !menuRow.isHidden
-        let desired: CGFloat = compact ? (menuVisible ? 306 : 246) : (menuVisible ? 402 : 296)
+        let desired: CGFloat = compact ? (menuVisible ? 320 : 258) : (menuVisible ? 424 : 318)
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
@@ -204,6 +205,7 @@ final class KeyboardController: UIInputViewController {
     private func syncCase() {
         for (button, letter) in letterKeys { button.setTitle(activeUppercase ? letter.uppercased() : letter, for: .normal) }
         shiftKey?.setTitle(activeUppercase ? "⬆" : "⇧", for: .normal)
+        shiftKey?.setTitleColor(activeUppercase ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
     }
     private func toggleShift() { uppercase.toggle(); syncCase() }
     private func letterKey(_ letter: String) -> UIButton {
@@ -213,7 +215,7 @@ final class KeyboardController: UIInputViewController {
             self.uppercase = false
             self.insert(value)
         }
-        button.titleLabel?.font = .systemFont(ofSize: 23)
+        button.titleLabel?.font = .systemFont(ofSize: 24, weight: .regular)
         letterKeys.append((button, letter))
         if letter == "s" {
             button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longS(_:))))
@@ -229,22 +231,19 @@ final class KeyboardController: UIInputViewController {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
     private func key(_ title: String, orange: Bool = false, action: @escaping () -> Void) -> UIButton {
-        let button = GlossKey(type: .system)
+        let button = MatteKey(type: .system)
         button.setTitle(title, for: .normal)
-        button.setTitleColor(.white, for: .normal)
-        button.backgroundColor = orange ? .systemOrange : UIColor(white: 0.28, alpha: 1)
-        button.layer.cornerRadius = 9
-        button.layer.borderWidth = 0.5
-        button.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
-        button.layer.shadowColor = UIColor.black.cgColor
-        button.layer.shadowOpacity = 0.18
-        button.layer.shadowOffset = CGSize(width: 0, height: 2)
-        button.layer.shadowRadius = 2
-        let gloss = button.shine
-        gloss.colors = [UIColor.white.withAlphaComponent(0.08).cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.08).cgColor]
-        gloss.cornerRadius = 9
-        gloss.frame = button.bounds
-        button.layer.insertSublayer(gloss, at: 0)
+        button.setTitleColor(orange ? UIColor(white: 0.10, alpha: 1) : .white, for: .normal)
+        let modifier = ["⇧", "⌫", "123", "😊", "↵", "DE EN", "🐝"].contains(title)
+        button.restingColor = orange ? UIColor(red: 1, green: 0.65, blue: 0.21, alpha: 1)
+            : modifier ? UIColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1)
+            : UIColor(red: 0.20, green: 0.21, blue: 0.23, alpha: 1)
+        button.backgroundColor = button.restingColor
+        button.layer.cornerRadius = 7
+        button.layer.cornerCurve = .continuous
+        button.layer.borderWidth = orange ? 0 : 0.7
+        button.layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
+        button.titleLabel?.font = .systemFont(ofSize: 20, weight: .medium)
         let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 39)
         minimum.priority = .defaultHigh
         minimum.isActive = true

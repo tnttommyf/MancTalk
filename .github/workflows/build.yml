@@ -47,15 +47,15 @@ jobs:
               with p.open("wb") as f:
                   plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
           PY
-          ditto -c -k --keepParent Payload MancTalk-5-Woerterbuch.ipa
+          ditto -c -k --keepParent Payload MancTalk-6-Dunkel.ipa
           python3 - <<'PY'
           import zipfile, plistlib
-          with zipfile.ZipFile("MancTalk-5-Woerterbuch.ipa") as z:
+          with zipfile.ZipFile("MancTalk-6-Dunkel.ipa") as z:
               for p in ("Payload/MancTalk.app/Info.plist", "Payload/MancTalk.app/PlugIns/Keyboard.appex/Info.plist"):
                   assert plistlib.loads(z.read(p))["CFBundleDisplayName"].strip()
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: MancTalk-5-Woerterbuch
-          path: MancTalk-5-Woerterbuch.ipa
+          name: MancTalk-6-Dunkel
+          path: MancTalk-6-Dunkel.ipa
           retention-days: 7
