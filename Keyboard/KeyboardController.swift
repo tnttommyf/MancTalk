@@ -71,8 +71,8 @@ final class KeyboardController: UIInputViewController {
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        let height = view.heightAnchor.constraint(equalToConstant: 264)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
+        let height = view.heightAnchor.constraint(equalToConstant: 296)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         preferredHeight = height
@@ -105,13 +105,13 @@ final class KeyboardController: UIInputViewController {
         for letters in ["qwertzuiopü", "asdfghjklöä"] {
             let row = UIStackView()
             row.distribution = .fillEqually
-            row.spacing = 4
+            row.spacing = 3
             for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
             typingRows.append(row)
             stack.addArrangedSubview(row)
         }
         let third = UIStackView()
-        third.spacing = 4
+        third.spacing = 3
         let shift = key("⇧") { [weak self] in self?.toggleShift() }
         shiftKey = shift
         third.addArrangedSubview(shift)
@@ -148,7 +148,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillLayoutSubviews()
         let compact = traitCollection.verticalSizeClass == .compact
         let menuVisible = !menuRow.isHidden
-        let desired: CGFloat = compact ? (menuVisible ? 306 : 246) : (menuVisible ? 370 : 264)
+        let desired: CGFloat = compact ? (menuVisible ? 306 : 246) : (menuVisible ? 402 : 296)
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
@@ -169,7 +169,7 @@ final class KeyboardController: UIInputViewController {
             self.uppercase = false
             self.insert(value)
         }
-        button.titleLabel?.font = .systemFont(ofSize: 22)
+        button.titleLabel?.font = .systemFont(ofSize: 23)
         letterKeys.append((button, letter))
         if letter == "s" {
             button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longS(_:))))
