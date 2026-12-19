@@ -36,7 +36,10 @@ final class KeyboardController: UIInputViewController {
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
         preview.text = "Auf Englisch …"
         preview.textColor = .white
-        preview.numberOfLines = 2
+        preview.numberOfLines = 3
+        preview.font = .systemFont(ofSize: 17)
+        preview.isUserInteractionEnabled = true
+        preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expandPreview)))
         let header = UIStackView(arrangedSubviews: [key("🐝") { [weak self] in self?.menu() }, preview, key("⇄", orange: true) { [weak self] in self?.applyTranslation() }])
         header.spacing = 6
         stack.addArrangedSubview(header)
@@ -69,6 +72,7 @@ final class KeyboardController: UIInputViewController {
             key("🌐") { [weak self] in self?.advanceToNextInputMode() },
             key("⇧") { [weak self] in self?.uppercase.toggle() },
             key("😊") { [weak self] in self?.emojiMenu() },
+            key("123") { [weak self] in self?.symbols() },
             key(",") { [weak self] in self?.insert(",") },
             key("DE EN") { [weak self] in self?.insert(" ") },
             key(".") { [weak self] in self?.insert(".") },
@@ -79,6 +83,9 @@ final class KeyboardController: UIInputViewController {
         bottom.distribution = .fillEqually
         bottom.spacing = 3
         stack.addArrangedSubview(bottom)
+    }
+    @objc private func expandPreview() {
+        preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
     private func key(_ title: String, orange: Bool = false, action: @escaping () -> Void) -> UIButton {
         let button = UIButton(type: .system)
@@ -157,7 +164,7 @@ final class KeyboardController: UIInputViewController {
                 req.timeoutInterval = 15
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.setValue("Bearer " + (self?.token ?? ""), forHTTPHeaderField: "Authorization")
-                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone])
+                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self?.customWords ?? []])
                 let (data, response) = try await URLSession.shared.data(for: req)
                 guard !Task.isCancelled, let self else { return }
                 guard (response as? HTTPURLResponse)?.statusCode == 200,
@@ -218,6 +225,16 @@ final class KeyboardController: UIInputViewController {
             button.titleLabel?.font = .systemFont(ofSize: main ? 13 : 11, weight: .semibold)
             if main { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true }
             menuRow.addArrangedSubview(button)
+        }
+    }
+    private func symbols() {
+        options(["1","2","3","4","5","6","7","8","9","0","➡"]) { [weak self] value in
+            if value == "➡" {
+                self?.options(["!","?","@","#","€","&","-","'","✕"]) { [weak self] symbol in
+                    if symbol == "✕" { self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true }
+                    else { self?.insert(symbol) }
+                }
+            } else { self?.insert(value) }
         }
     }
     private func emojiMenu() {
