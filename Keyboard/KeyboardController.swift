@@ -5,6 +5,15 @@ final class KeyboardController: UIInputViewController {
     private var uppercase = false
     private var style = "Manchester Slang"
     private var tone = "Natürlich"
+    private var target = "en"
+    private var endpoint = ""
+    private var live = true
+    private var pending: Task<Void, Never>?
+    private var translated: (source: String, result: String)?
+    private var undo: (source: String, result: String)?
+    private let menuRow = UIStackView()
+    private var typed = ""
+    private var clipboardMode = false
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(white: 0.12, alpha: 1)
@@ -16,9 +25,13 @@ final class KeyboardController: UIInputViewController {
         preview.text = "Auf Englisch …"
         preview.textColor = .white
         preview.numberOfLines = 2
-        let header = UIStackView(arrangedSubviews: [key("🐝") { [weak self] in self?.menu() }, preview, key("⇄", orange: true) { [weak self] in self?.preview.text = "Backend noch nicht verbunden" }])
+        let header = UIStackView(arrangedSubviews: [key("🐝") { [weak self] in self?.menu() }, preview, key("⇄", orange: true) { [weak self] in self?.applyTranslation() }])
         header.spacing = 6
         stack.addArrangedSubview(header)
+        menuRow.axis = .horizontal
+        menuRow.distribution = .fillEqually
+        menuRow.isHidden = true
+        stack.addArrangedSubview(menuRow)
         for letters in ["qwertzuiopü", "asdfghjklöä", "yxcvbnmß"] {
             let row = UIStackView()
             row.distribution = .fillEqually
@@ -27,7 +40,7 @@ final class KeyboardController: UIInputViewController {
                 let s = String(letter)
                 row.addArrangedSubview(key(s.uppercased()) { [weak self] in
                     guard let self else { return }
-                    self.textDocumentProxy.insertText(self.uppercase ? s.uppercased() : s)
+                    self.insert(self.uppercase ? s.uppercased() : s)
                     self.uppercase = false
                 })
             }
@@ -36,11 +49,11 @@ final class KeyboardController: UIInputViewController {
         let bottom = UIStackView(arrangedSubviews: [
             key("🌐") { [weak self] in self?.advanceToNextInputMode() },
             key("⇧") { [weak self] in self?.uppercase.toggle() },
-            key(",") { [weak self] in self?.textDocumentProxy.insertText(",") },
-            key("DE EN") { [weak self] in self?.textDocumentProxy.insertText(" ") },
-            key(".") { [weak self] in self?.textDocumentProxy.insertText(".") },
-            key("⌫") { [weak self] in self?.textDocumentProxy.deleteBackward() },
-            key("↵") { [weak self] in self?.textDocumentProxy.insertText("\n") },
+            key(",") { [weak self] in self?.insert(",") },
+            key("DE EN") { [weak self] in self?.insert(" ") },
+            key(".") { [weak self] in self?.insert(".") },
+            key("⌫") { [weak self] in self?.erase() },
+            key("↵") { [weak self] in self?.insert("\n") },
             key("🎙") { [weak self] in self?.preview.text = "Diktat noch nicht verfügbar" }
         ])
         bottom.distribution = .fillEqually
@@ -57,7 +70,112 @@ final class KeyboardController: UIInputViewController {
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
     }
+    private func insert(_ value: String) {
+        textDocumentProxy.insertText(value)
+        typed += value
+        undo = nil
+        clipboardMode = false
+        refresh()
+    }
+    private func erase() {
+        textDocumentProxy.deleteBackward()
+        if !typed.isEmpty { typed.removeLast() }
+        undo = nil
+        clipboardMode = false
+        refresh()
+    }
+    private func refresh() {
+        pending?.cancel()
+        translated = nil
+        guard live, !typed.isEmpty else { preview.text = "Auf Englisch …"; return }
+        guard textDocumentProxy.documentContextBeforeInput?.hasSuffix(typed) == true else {
+            typed = ""; preview.text = "Textkontext geändert"; return
+        }
+        request(typed, clipboard: false)
+    }
+    private func request(_ source: String, clipboard: Bool) {
+        pending?.cancel()
+        translated = nil
+        guard hasFullAccess, let url = URL(string: endpoint), url.scheme == "https", url.host != nil else {
+            preview.text = "Backend noch nicht verbunden"; return
+        }
+        preview.text = "Übersetze …"
+        let language = clipboard ? "de" : target
+        let currentStyle = style, currentTone = tone
+        pending = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 350_000_000)
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 15
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone])
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard !Task.isCancelled, let self else { return }
+                guard (response as? HTTPURLResponse)?.statusCode == 200,
+                      let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let result = obj["translation"] as? String, !result.isEmpty else {
+                    self.preview.text = "Übersetzung fehlgeschlagen"; return
+                }
+                self.preview.text = result
+                if !clipboard { self.translated = (source, result) }
+            } catch {
+                if !Task.isCancelled { self?.preview.text = "Übersetzung nicht verfügbar" }
+            }
+        }
+    }
+    private func applyTranslation() {
+        guard !clipboardMode else { return }
+        if let old = undo, textDocumentProxy.documentContextBeforeInput?.hasSuffix(old.result) == true {
+            for _ in old.result { textDocumentProxy.deleteBackward() }
+            textDocumentProxy.insertText(old.source)
+            typed = old.source
+            undo = nil
+            refresh()
+            return
+        }
+        guard let value = translated, typed == value.source,
+              textDocumentProxy.documentContextBeforeInput?.hasSuffix(value.source) == true else { return }
+        pending?.cancel()
+        for _ in value.source { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(value.result)
+        typed = value.result
+        undo = value
+        translated = nil
+        preview.text = "⇄ Original wiederherstellen"
+    }
+    private func options(_ values: [String], select: @escaping (String) -> Void) {
+        menuRow.arrangedSubviews.forEach { menuRow.removeArrangedSubview($0); $0.removeFromSuperview() }
+        menuRow.isHidden = false
+        for value in values { menuRow.addArrangedSubview(key(value) { select(value) }) }
+    }
     private func menu() {
-        preview.text = "Sprachstil · Kopiert · Einstellungen (in Arbeit)"
+        if !menuRow.isHidden { menuRow.isHidden = true; return }
+        options(["Sprachstil", "Kopiert", "Einstellungen"]) { [weak self] choice in
+            guard let self else { return }
+            if choice == "Sprachstil" {
+                self.options(["Manchester Slang", "Normal Britisch", "Formell"]) { [weak self] style in
+                    guard let self else { return }
+                    self.style = style
+                    self.options(["Natürlich", "Flirty", "Banter", "Romantisch", "Frech & direkt"]) { [weak self] tone in
+                        self?.tone = tone
+                        self?.menuRow.isHidden = true
+                        self?.refresh()
+                    }
+                }
+            } else if choice == "Kopiert" {
+                self.menuRow.isHidden = true
+                guard let text = UIPasteboard.general.string, !text.isEmpty else { self.preview.text = "Zwischenablage leer"; return }
+                self.clipboardMode = true
+                self.request(text, clipboard: true)
+            } else {
+                self.options(["DE → EN", "EN → DE", "Live an/aus"]) { [weak self] value in
+                    guard let self else { return }
+                    if value == "Live an/aus" { self.live.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
+                    self.menuRow.isHidden = true
+                    self.refresh()
+                }
+            }
+        }
     }
 }
