@@ -3,21 +3,21 @@ final class KeyboardController: UIInputViewController {
     private let stack = UIStackView()
     private let preview = UILabel()
     private var uppercase = false
-    private var style = "Manchester Slang"
-    private var tone = "Natürlich"
+    private var style = UserDefaults.standard.string(forKey: "style") ?? "Manchester Slang"
+    private var tone = UserDefaults.standard.string(forKey: "tone") ?? "Natürlich"
     private var target = "en"
     private var capitalization = UserDefaults.standard.object(forKey: "capitalization") as? Bool ?? true
     private var learning = UserDefaults.standard.object(forKey: "learning") as? Bool ?? true
     private var endpoint: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "" }
     private var token: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "token") ?? "" }
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
-    private var correction = true
+    private var correction = UserDefaults.standard.object(forKey: "correction") as? Bool ?? true
     private let checker = UITextChecker()
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var lastCorrection: (original: String, corrected: String)?
     private var customWords: [String] { UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? [] }
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"]
-    private var live = true
+    private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
     private var pending: Task<Void, Never>?
     private var translated: (source: String, result: String)?
     private var undo: (source: String, result: String)?
@@ -247,8 +247,10 @@ final class KeyboardController: UIInputViewController {
                 self.options(["Manchester Slang", "Normal Britisch", "Formell"]) { [weak self] style in
                     guard let self else { return }
                     self.style = style
+                    UserDefaults.standard.set(style, forKey: "style")
                     self.options(["Natürlich", "Flirty", "Banter", "Romantisch", "Frech & direkt"]) { [weak self] tone in
                         self?.tone = tone
+                        UserDefaults.standard.set(tone, forKey: "tone")
                         self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true
                         self?.refresh()
                     }
@@ -274,7 +276,7 @@ final class KeyboardController: UIInputViewController {
                             self.refresh()
                         }
                         self.menuRow.isHidden = true; self.menuTitle.isHidden = true
-                    }; return } else if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } 
+                    }; return } else if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle(); UserDefaults.standard.set(self.correction, forKey: "correction") } 
                     self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                     self.refresh()
                 }
