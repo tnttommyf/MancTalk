@@ -1,5 +1,6 @@
 import UIKit
 import Security
+import NaturalLanguage
 private final class GlossKey: UIButton {
     let shine = CAGradientLayer()
     override func layoutSubviews() {
@@ -256,6 +257,16 @@ final class KeyboardController: UIInputViewController {
         }
         request(typed, clipboard: false)
     }
+    // Copied messages can be either German or English. Detect locally, then translate to the other language.
+    private func clipboardTarget(_ source: String) -> String {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.german, .english]
+        recognizer.processString(source)
+        let probabilities = recognizer.languageHypotheses(withMaximum: 2)
+        if let german = probabilities[.german], german > (probabilities[.english] ?? 0) { return "en" }
+        // Keep the original incoming English-to-German behavior if there is no clear language signal.
+        return recognizer.dominantLanguage == .german ? "en" : "de"
+    }
     private func request(_ source: String, clipboard: Bool) {
         pending?.cancel()
         translated = nil
@@ -264,7 +275,7 @@ final class KeyboardController: UIInputViewController {
         }
         guard !token.isEmpty else { preview.text = "🐝 → Einstellungen → Verbinden"; return }
         preview.text = "Übersetze …"
-        let language = clipboard ? "de" : target
+        let language = clipboard ? clipboardTarget(source) : target
         let currentStyle = style, currentTone = tone
         pending = Task { [weak self] in
             do {
