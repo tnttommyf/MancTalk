@@ -25,6 +25,7 @@ final class KeyboardController: UIInputViewController {
     private let menuTitle = UILabel()
     private var typed = ""
     private var clipboardMode = false
+    private var clipboardTranslation: String?
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(white: 0.12, alpha: 1)
@@ -166,7 +167,18 @@ final class KeyboardController: UIInputViewController {
                 }
                 let output = !self.apostrophes && language == "en" ? result.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "") : result
                 self.preview.text = output
-                if !clipboard { self.translated = (source, output) }
+                if !clipboard { self.translated = (source, output) } else {
+                    self.clipboardTranslation = output
+                    self.options(["Kopieren", "Schließen"]) { [weak self] choice in
+                        guard let self else { return }
+                        if choice == "Kopieren" { UIPasteboard.general.string = self.clipboardTranslation }
+                        self.clipboardMode = false
+                        self.clipboardTranslation = nil
+                        self.menuRow.isHidden = true
+                        self.menuTitle.isHidden = true
+                        self.refresh()
+                    }
+                }
             } catch {
                 if !Task.isCancelled { self?.preview.text = "Übersetzung nicht verfügbar" }
             }
