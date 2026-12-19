@@ -58,3 +58,8 @@ def translate():
         return jsonify(translation=result)
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
         return jsonify(error="translation unavailable"), 502
+
+
+@app.get("/test")
+def test_page():
+    return """<!doctype html><html lang="de"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MancTalk Test</title><style>body{background:#181818;color:white;font:18px system-ui;padding:24px;max-width:540px;margin:auto}input,textarea,button{box-sizing:border-box;width:100%;padding:14px;margin:10px 0;border-radius:12px;font:inherit}button{background:#ff9800;border:0;color:#171717;font-weight:bold}pre{white-space:pre-wrap}</style><h1>🐝 MancTalk</h1><p>Privater Übersetzungstest</p><input id="token" type="password" placeholder="MancTalk-Sicherheitsschlüssel" autocomplete="off"><textarea id="draft">Ich freue mich, dich wiederzusehen!</textarea><button id="go">Übersetzen</button><pre id="result"></pre><script>document.getElementById('go').onclick=async()=>{const out=document.getElementById('result');out.textContent='Übersetze …';try{const r=await fetch('/translate',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+document.getElementById('token').value},body:JSON.stringify({text:document.getElementById('draft').value,target:'en',style:'Manchester Slang',tone:'Natürlich'})});const j=await r.json();out.textContent=r.ok?j.translation:'Fehler '+r.status+': '+j.error}catch(e){out.textContent='Verbindung fehlgeschlagen'}};</script></html>""", 200, {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
