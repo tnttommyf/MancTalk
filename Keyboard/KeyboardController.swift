@@ -11,6 +11,7 @@ private final class GlossKey: UIButton {
 final class KeyboardController: UIInputViewController {
     private let stack = UIStackView()
     private var preferredHeight: NSLayoutConstraint?
+    private var deleteTimer: Timer?
     private var typingRows: [UIStackView] = []
     private let preview = UILabel()
     private var uppercase = false
@@ -119,6 +120,10 @@ final class KeyboardController: UIInputViewController {
         let middle = "yxcvbnm".map { letterKey(String($0)) }
         for item in middle { third.addArrangedSubview(item) }
         let back = key("⌫") { [weak self] in self?.erase() }
+        let holdDelete = UILongPressGestureRecognizer(target: self, action: #selector(holdDelete(_:)))
+        holdDelete.minimumPressDuration = 0.32
+        holdDelete.cancelsTouchesInView = true
+        back.addGestureRecognizer(holdDelete)
         third.addArrangedSubview(back)
         if let first = middle.first {
             for item in middle.dropFirst() { item.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
@@ -231,6 +236,33 @@ final class KeyboardController: UIInputViewController {
         undo = nil
         clipboardMode = false
         refresh()
+    }
+    @objc private func holdDelete(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            stopDeleting()
+            repeatDelete()
+            let timer = Timer(timeInterval: 0.09, target: self, selector: #selector(repeatDelete), userInfo: nil, repeats: true)
+            deleteTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        case .changed:
+            if let button = gesture.view, !button.bounds.contains(gesture.location(in: button)) { stopDeleting() }
+        case .ended, .cancelled, .failed:
+            stopDeleting()
+        default: break
+        }
+    }
+    @objc private func repeatDelete() {
+        guard textDocumentProxy.hasText, textDocumentProxy.documentContextBeforeInput?.isEmpty != true else { stopDeleting(); return }
+        erase()
+    }
+    private func stopDeleting() {
+        deleteTimer?.invalidate()
+        deleteTimer = nil
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        stopDeleting()
+        super.viewWillDisappear(animated)
     }
     private func erase() {
         textDocumentProxy.deleteBackward()
