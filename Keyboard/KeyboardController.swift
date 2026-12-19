@@ -1,4 +1,11 @@
 import UIKit
+private final class GlossKey: UIButton {
+    let shine = CAGradientLayer()
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        shine.frame = bounds
+    }
+}
 final class KeyboardController: UIInputViewController {
     private let stack = UIStackView()
     private let preview = UILabel()
@@ -80,7 +87,8 @@ final class KeyboardController: UIInputViewController {
             key("↵") { [weak self] in self?.insert("\n") },
             key("🎙") { [weak self] in self?.captureDraft() }
         ])
-        bottom.distribution = .fillEqually
+        bottom.distribution = .fill
+        for item in bottom.arrangedSubviews { if let b = item as? UIButton, b.currentTitle == "DE EN" { b.setContentHuggingPriority(.defaultLow, for: .horizontal); b.widthAnchor.constraint(greaterThanOrEqualToConstant: 65).isActive = true } else { item.widthAnchor.constraint(greaterThanOrEqualToConstant: 25).isActive = true } }
         bottom.spacing = 3
         stack.addArrangedSubview(bottom)
     }
@@ -88,7 +96,7 @@ final class KeyboardController: UIInputViewController {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
     private func key(_ title: String, orange: Bool = false, action: @escaping () -> Void) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = GlossKey(type: .system)
         button.setTitle(title, for: .normal)
         button.setTitleColor(.white, for: .normal)
         button.backgroundColor = orange ? .systemOrange : UIColor(white: 0.28, alpha: 1)
@@ -99,10 +107,10 @@ final class KeyboardController: UIInputViewController {
         button.layer.shadowOpacity = 0.65
         button.layer.shadowOffset = CGSize(width: 0, height: 2)
         button.layer.shadowRadius = 2
-        let gloss = CAGradientLayer()
+        let gloss = button.shine
         gloss.colors = [UIColor.white.withAlphaComponent(0.26).cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.28).cgColor]
         gloss.cornerRadius = 9
-        gloss.frame = CGRect(x: 0, y: 0, width: 44, height: 40)
+        gloss.frame = button.bounds
         button.layer.insertSublayer(gloss, at: 0)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
@@ -137,6 +145,13 @@ final class KeyboardController: UIInputViewController {
         undo = nil
         clipboardMode = false
         refresh()
+    }
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        if !typed.isEmpty && textDocumentProxy.documentContextBeforeInput?.hasSuffix(typed) != true {
+            pending?.cancel(); translated = nil; undo = nil; typed = ""
+            if !clipboardMode { preview.text = "Auf Englisch …" }
+        }
     }
     private func refresh() {
         pending?.cancel()
