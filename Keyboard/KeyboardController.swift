@@ -1,4 +1,5 @@
 import UIKit
+import Security
 private final class GlossKey: UIButton {
     let shine = CAGradientLayer()
     override func layoutSubviews() {
@@ -10,13 +11,40 @@ final class KeyboardController: UIInputViewController {
     private let stack = UIStackView()
     private let preview = UILabel()
     private var uppercase = false
+    private var letterKeys: [(UIButton, String)] = []
+    private var shiftKey: UIButton?
+    private var sessionConfig: (endpoint: String, token: String)?
+    private let configService = "com.manctalk.keyboard.connection"
     private var style = UserDefaults.standard.string(forKey: "style") ?? "Manchester Slang"
     private var tone = UserDefaults.standard.string(forKey: "tone") ?? "Natürlich"
     private var target = "en"
     private var capitalization = UserDefaults.standard.object(forKey: "capitalization") as? Bool ?? true
     private var learning = UserDefaults.standard.object(forKey: "learning") as? Bool ?? true
-    private var endpoint: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "https://tommyf.prod.page/translate" }
-    private var token: String { UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "token") ?? "" }
+    private var endpoint: String { sessionConfig?.endpoint ?? UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "endpoint") ?? "https://tommyf.prod.page/translate" }
+    private var token: String { sessionConfig?.token ?? UserDefaults(suiteName: "group.com.manctalk.shared")?.string(forKey: "token") ?? "" }
+    private func restoreConnection() {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: configService, kSecAttrAccount as String: "connection", kSecReturnData as String: true]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              let endpoint = obj["endpoint"], let token = obj["token"], !token.isEmpty else { return }
+        sessionConfig = (endpoint, token)
+    }
+    private func importConnection() {
+        guard hasFullAccess else { preview.text = "Vollen Zugriff erlauben"; return }
+        guard let raw = UIPasteboard.general.string, let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              obj["type"] == "MancTalkConnectionV1", let endpoint = obj["endpoint"],
+              let url = URL(string: endpoint), url.scheme == "https", url.host != nil,
+              let token = obj["token"], !token.isEmpty else { preview.text = "In MancTalk Verbindung kopieren"; return }
+        sessionConfig = (endpoint, token)
+        UIPasteboard.general.items = []
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: configService, kSecAttrAccount as String: "connection"]
+        let value: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let updated = SecItemUpdate(query as CFDictionary, value as CFDictionary)
+        let saved = updated == errSecSuccess || (updated == errSecItemNotFound && SecItemAdd(query.merging(value) { _, new in new } as CFDictionary, nil) == errSecSuccess)
+        preview.text = saved ? "Verbindung gespeichert" : "Nur für diese Sitzung verbunden"
+    }
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
     private var correction = UserDefaults.standard.object(forKey: "correction") as? Bool ?? true
     private let checker = UITextChecker()
@@ -35,6 +63,7 @@ final class KeyboardController: UIInputViewController {
     private var clipboardTranslation: String?
     override func viewDidLoad() {
         super.viewDidLoad()
+        restoreConnection()
         view.backgroundColor = UIColor(white: 0.12, alpha: 1)
         stack.axis = .vertical
         stack.spacing = 5
@@ -43,11 +72,17 @@ final class KeyboardController: UIInputViewController {
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
         preview.text = "Auf Englisch …"
         preview.textColor = .white
-        preview.numberOfLines = 3
-        preview.font = .systemFont(ofSize: 17)
+        preview.numberOfLines = 2
+        preview.font = .systemFont(ofSize: 15)
+        preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        preview.setContentHuggingPriority(.defaultLow, for: .horizontal)
         preview.isUserInteractionEnabled = true
         preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expandPreview)))
-        let header = UIStackView(arrangedSubviews: [key("🐝") { [weak self] in self?.menu() }, preview, key("⇄", orange: true) { [weak self] in self?.applyTranslation() }])
+        let bee = key("🐝") { [weak self] in self?.menu() }
+        let translate = key("⇄", orange: true) { [weak self] in self?.applyTranslation() }
+        bee.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        translate.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        let header = UIStackView(arrangedSubviews: [bee, preview, translate])
         header.spacing = 6
         stack.addArrangedSubview(header)
         menuRow.axis = .horizontal
@@ -60,37 +95,71 @@ final class KeyboardController: UIInputViewController {
         menuTitle.isHidden = true
         stack.addArrangedSubview(menuTitle)
         stack.addArrangedSubview(menuRow)
-        for letters in ["qwertzuiopü", "asdfghjklöä", "yxcvbnmß"] {
+        for letters in ["qwertzuiopü", "asdfghjklöä"] {
             let row = UIStackView()
             row.distribution = .fillEqually
-            row.spacing = 3
-            for letter in letters {
-                let s = String(letter)
-                row.addArrangedSubview(key(s.uppercased()) { [weak self] in
-                    guard let self else { return }
-                    let start = self.textDocumentProxy.documentContextBeforeInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    self.insert(self.uppercase || (self.capitalization && (start.isEmpty || start.hasSuffix(".") || start.hasSuffix("!") || start.hasSuffix("?"))) ? s.uppercased() : s)
-                    self.uppercase = false
-                })
-            }
+            row.spacing = 4
+            for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
             stack.addArrangedSubview(row)
         }
-        let bottom = UIStackView(arrangedSubviews: [
-            key("🌐") { [weak self] in self?.advanceToNextInputMode() },
-            key("⇧") { [weak self] in self?.uppercase.toggle() },
-            key("😊") { [weak self] in self?.emojiMenu() },
-            key("123") { [weak self] in self?.symbols() },
-            key(",") { [weak self] in self?.insert(",") },
-            key("DE EN") { [weak self] in self?.insert(" ") },
-            key(".") { [weak self] in self?.insert(".") },
-            key("⌫") { [weak self] in self?.erase() },
-            key("↵") { [weak self] in self?.insert("\n") },
-            key("🎙") { [weak self] in self?.captureDraft() }
-        ])
+        let third = UIStackView()
+        third.spacing = 4
+        let shift = key("⇧") { [weak self] in self?.toggleShift() }
+        shiftKey = shift
+        third.addArrangedSubview(shift)
+        let middle = "yxcvbnm".map { letterKey(String($0)) }
+        for item in middle { third.addArrangedSubview(item) }
+        let back = key("⌫") { [weak self] in self?.erase() }
+        third.addArrangedSubview(back)
+        if let first = middle.first {
+            for item in middle.dropFirst() { item.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
+            shift.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 1.5).isActive = true
+            back.widthAnchor.constraint(equalTo: shift.widthAnchor).isActive = true
+        }
+        stack.addArrangedSubview(third)
+        let nums = key("123") { [weak self] in self?.symbols() }
+        let emoji = key("😊") { [weak self] in self?.emojiMenu() }
+        let space = key("DE EN") { [weak self] in self?.insert(" ") }
+        let enter = key("↵") { [weak self] in self?.insert("\n") }
+        let bottom = UIStackView(arrangedSubviews: [nums, emoji, space, enter])
         bottom.distribution = .fill
-        for item in bottom.arrangedSubviews { if let b = item as? UIButton, b.currentTitle == "DE EN" { b.setContentHuggingPriority(.defaultLow, for: .horizontal); b.widthAnchor.constraint(greaterThanOrEqualToConstant: 65).isActive = true } else { item.widthAnchor.constraint(greaterThanOrEqualToConstant: 25).isActive = true } }
-        bottom.spacing = 3
+        bottom.spacing = 4
+        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.115).isActive = true
+        emoji.widthAnchor.constraint(equalTo: nums.widthAnchor).isActive = true
+        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.24).isActive = true
+        space.setContentHuggingPriority(.defaultLow, for: .horizontal)
         stack.addArrangedSubview(bottom)
+        syncCase()
+    }
+    private func isCapitalStart() -> Bool {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let trimmed = before.trimmingCharacters(in: .whitespacesAndNewlines)
+        return capitalization && (trimmed.isEmpty || before.hasSuffix("\n") || (before.last?.isWhitespace == true && [".", "!", "?"].contains(String(trimmed.last ?? " "))))
+    }
+    private var activeUppercase: Bool { uppercase != isCapitalStart() }
+    private func syncCase() {
+        for (button, letter) in letterKeys { button.setTitle(activeUppercase ? letter.uppercased() : letter, for: .normal) }
+        shiftKey?.setTitle(activeUppercase ? "⬆" : "⇧", for: .normal)
+    }
+    private func toggleShift() { uppercase.toggle(); syncCase() }
+    private func letterKey(_ letter: String) -> UIButton {
+        let button = key(letter) { [weak self] in
+            guard let self else { return }
+            let value = self.activeUppercase ? letter.uppercased() : letter
+            self.uppercase = false
+            self.insert(value)
+        }
+        button.titleLabel?.font = .systemFont(ofSize: 22)
+        letterKeys.append((button, letter))
+        if letter == "s" {
+            button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longS(_:))))
+        }
+        return button
+    }
+    @objc private func longS(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        uppercase = false
+        insert("ß")
     }
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
@@ -101,14 +170,14 @@ final class KeyboardController: UIInputViewController {
         button.setTitleColor(.white, for: .normal)
         button.backgroundColor = orange ? .systemOrange : UIColor(white: 0.28, alpha: 1)
         button.layer.cornerRadius = 9
-        button.layer.borderWidth = 1
+        button.layer.borderWidth = 0.5
         button.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
         button.layer.shadowColor = UIColor.black.cgColor
-        button.layer.shadowOpacity = 0.65
+        button.layer.shadowOpacity = 0.18
         button.layer.shadowOffset = CGSize(width: 0, height: 2)
         button.layer.shadowRadius = 2
         let gloss = button.shine
-        gloss.colors = [UIColor.white.withAlphaComponent(0.26).cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.28).cgColor]
+        gloss.colors = [UIColor.white.withAlphaComponent(0.08).cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.08).cgColor]
         gloss.cornerRadius = 9
         gloss.frame = button.bounds
         button.layer.insertSublayer(gloss, at: 0)
@@ -135,6 +204,7 @@ final class KeyboardController: UIInputViewController {
         if value == " " { if correction { correctLastWord() }; learnLastWord() }
         textDocumentProxy.insertText(value)
         typed += value
+        syncCase()
         undo = nil
         clipboardMode = false
         refresh()
@@ -142,12 +212,14 @@ final class KeyboardController: UIInputViewController {
     private func erase() {
         textDocumentProxy.deleteBackward()
         if !typed.isEmpty { typed.removeLast() }
+        syncCase()
         undo = nil
         clipboardMode = false
         refresh()
     }
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        syncCase()
         if !typed.isEmpty && textDocumentProxy.documentContextBeforeInput?.hasSuffix(typed) != true {
             pending?.cancel(); translated = nil; undo = nil; typed = ""
             if !clipboardMode { preview.text = "Auf Englisch …" }
@@ -168,6 +240,7 @@ final class KeyboardController: UIInputViewController {
         guard hasFullAccess, let url = URL(string: endpoint), url.scheme == "https", url.host != nil else {
             preview.text = "Backend noch nicht verbunden"; return
         }
+        guard !token.isEmpty else { preview.text = "🐝 → Einstellungen → Verbinden"; return }
         preview.text = "Übersetze …"
         let language = clipboard ? "de" : target
         let currentStyle = style, currentTone = tone
@@ -182,8 +255,12 @@ final class KeyboardController: UIInputViewController {
                 req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self?.customWords ?? []])
                 let (data, response) = try await URLSession.shared.data(for: req)
                 guard !Task.isCancelled, let self else { return }
-                guard (response as? HTTPURLResponse)?.statusCode == 200,
-                      let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else {
+                    self.preview.text = (status == 401 || status == 403) ? "Zugangscode prüfen" : "Serverfehler (\(status))"
+                    return
+                }
+                guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let result = obj["translation"] as? String, !result.isEmpty else {
                     self.preview.text = "Übersetzung fehlgeschlagen"; return
                 }
@@ -245,7 +322,7 @@ final class KeyboardController: UIInputViewController {
     private func symbols() {
         options(["1","2","3","4","5","6","7","8","9","0","➡"]) { [weak self] value in
             if value == "➡" {
-                self?.options(["!","?","@","#","€","&","-","'","✕"]) { [weak self] symbol in
+                self?.options(["!","?",",",".","@","#","€","&","-","'","✕"]) { [weak self] symbol in
                     if symbol == "✕" { self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true }
                     else { self?.insert(symbol) }
                 }
@@ -302,11 +379,27 @@ final class KeyboardController: UIInputViewController {
             } else if choice == "Kopiert" {
                 self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                 guard let text = UIPasteboard.general.string, !text.isEmpty else { self.preview.text = "Zwischenablage leer"; return }
+                if let data = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String], obj["type"] == "MancTalkConnectionV1" {
+                    self.preview.text = "Zugangscode: Einstellungen → Verbinden"; return
+                }
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {
-                self.options(["Live", "Apostroph", "Korrektur", "Wörter", "Großschrift", "Lernen"]) { [weak self] value in
+                self.options(["Verbinden", "Diktat", "Live", "➡"]) { [weak self] value in
                     guard let self else { return }
+                    if value == "Verbinden" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.importConnection(); return }
+                    if value == "Diktat" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.captureDraft(); return }
+                    if value == "➡" { self.extraSettings(); return }
+                    if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") }
+                    self.menuRow.isHidden = true; self.menuTitle.isHidden = true
+                    self.refresh()
+                }
+            }
+        }
+    }
+    private func extraSettings() {
+        options(["Apostroph", "Korrektur", "Wörter", "Großschrift", "Lernen"]) { [weak self] value in
+            guard let self else { return }
                     if value == "Großschrift" { self.capitalization.toggle(); UserDefaults.standard.set(self.capitalization, forKey: "capitalization") } else if value == "Lernen" { self.learning.toggle(); UserDefaults.standard.set(self.learning, forKey: "learning") } else if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
                         guard let self else { return }
                         if option == "Lernen löschen" { self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
@@ -323,8 +416,6 @@ final class KeyboardController: UIInputViewController {
                     }; return } else if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle(); UserDefaults.standard.set(self.correction, forKey: "correction") } 
                     self.menuRow.isHidden = true; self.menuTitle.isHidden = true
                     self.refresh()
-                }
-            }
         }
     }
 }
