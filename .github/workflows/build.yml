@@ -37,9 +37,25 @@ jobs:
           mkdir -p Payload
           cp -R device-build/Build/Products/Release-iphoneos/MancTalk.app Payload/
           test -d Payload/MancTalk.app/PlugIns/Keyboard.appex
-          ditto -c -k --keepParent Payload MancTalk.ipa
+          python3 - <<'PY'
+          import pathlib, plistlib
+          for p in (pathlib.Path("Payload/MancTalk.app/Info.plist"), pathlib.Path("Payload/MancTalk.app/PlugIns/Keyboard.appex/Info.plist")):
+              with p.open("rb") as f:
+                  info = plistlib.load(f)
+              if not isinstance(info.get("CFBundleDisplayName"), str) or not info["CFBundleDisplayName"].strip():
+                  info["CFBundleDisplayName"] = "MancTalk"
+              with p.open("wb") as f:
+                  plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+          PY
+          ditto -c -k --keepParent Payload MancTalk-5-Woerterbuch.ipa
+          python3 - <<'PY'
+          import zipfile, plistlib
+          with zipfile.ZipFile("MancTalk-5-Woerterbuch.ipa") as z:
+              for p in ("Payload/MancTalk.app/Info.plist", "Payload/MancTalk.app/PlugIns/Keyboard.appex/Info.plist"):
+                  assert plistlib.loads(z.read(p))["CFBundleDisplayName"].strip()
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: MancTalk-IPA
-          path: MancTalk.ipa
+          name: MancTalk-5-Woerterbuch
+          path: MancTalk-5-Woerterbuch.ipa
           retention-days: 7
