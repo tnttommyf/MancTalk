@@ -6,7 +6,11 @@ final class KeyboardController: UIInputViewController {
     private var style = "Manchester Slang"
     private var tone = "Natürlich"
     private var target = "en"
-    private var endpoint = ""
+    private var endpoint = UserDefaults.standard.string(forKey: "endpoint") ?? ""
+    private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
+    private var correction = true
+    private let checker = UITextChecker()
+    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"]
     private var live = true
     private var pending: Task<Void, Never>?
     private var translated: (source: String, result: String)?
@@ -49,6 +53,7 @@ final class KeyboardController: UIInputViewController {
         let bottom = UIStackView(arrangedSubviews: [
             key("🌐") { [weak self] in self?.advanceToNextInputMode() },
             key("⇧") { [weak self] in self?.uppercase.toggle() },
+            key("😊") { [weak self] in self?.emojiMenu() },
             key(",") { [weak self] in self?.insert(",") },
             key("DE EN") { [weak self] in self?.insert(" ") },
             key(".") { [weak self] in self?.insert(".") },
@@ -71,6 +76,7 @@ final class KeyboardController: UIInputViewController {
         return button
     }
     private func insert(_ value: String) {
+        if value == " " && correction { correctLastWord() }
         textDocumentProxy.insertText(value)
         typed += value
         undo = nil
@@ -117,8 +123,9 @@ final class KeyboardController: UIInputViewController {
                       let result = obj["translation"] as? String, !result.isEmpty else {
                     self.preview.text = "Übersetzung fehlgeschlagen"; return
                 }
-                self.preview.text = result
-                if !clipboard { self.translated = (source, result) }
+                let output = !self.apostrophes && language == "en" ? result.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "") : result
+                self.preview.text = output
+                if !clipboard { self.translated = (source, output) }
             } catch {
                 if !Task.isCancelled { self?.preview.text = "Übersetzung nicht verfügbar" }
             }
@@ -149,6 +156,26 @@ final class KeyboardController: UIInputViewController {
         menuRow.isHidden = false
         for value in values { menuRow.addArrangedSubview(key(value) { select(value) }) }
     }
+    private func emojiMenu() {
+        options(["😂","❤️","😘","🥰","👍","🐝","😊","➡"]) { [weak self] value in
+            if value == "➡" {
+                self?.options(["🔥","😎","🙈","🤣","😢","😍","🎬","✕"]) { [weak self] emoji in
+                    if emoji == "✕" { self?.menuRow.isHidden = true } else { self?.insert(emoji) }
+                }
+            } else { self?.insert(value) }
+        }
+    }
+    private func correctLastWord() {
+        guard let word = typed.split(separator: " ").last.map(String.init),
+              word.count > 2, word.allSatisfy({ $0.isLetter }),
+              !protectedWords.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
+              textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: target == "en" ? "de" : "en")
+        guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: target == "en" ? "de" : "en")?.first, guess != word else { return }
+        // Suggestions only until correction safety is validated on device.
+        preview.text = "Vorschlag: " + guess
+    }
     private func menu() {
         if !menuRow.isHidden { menuRow.isHidden = true; return }
         options(["Sprachstil", "Kopiert", "Einstellungen"]) { [weak self] choice in
@@ -169,9 +196,9 @@ final class KeyboardController: UIInputViewController {
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {
-                self.options(["DE → EN", "EN → DE", "Live an/aus"]) { [weak self] value in
+                self.options(["DE → EN", "EN → DE", "Live", "Apostroph", "Korrektur"]) { [weak self] value in
                     guard let self else { return }
-                    if value == "Live an/aus" { self.live.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
+                    if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
                     self.menuRow.isHidden = true
                     self.refresh()
                 }
