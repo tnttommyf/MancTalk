@@ -10,6 +10,8 @@ final class KeyboardController: UIInputViewController {
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
     private var correction = true
     private let checker = UITextChecker()
+    private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
+    private var lastCorrection: (original: String, corrected: String)?
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"]
     private var live = true
     private var pending: Task<Void, Never>?
@@ -76,7 +78,7 @@ final class KeyboardController: UIInputViewController {
         return button
     }
     private func insert(_ value: String) {
-        if value == " " && correction { correctLastWord() }
+        if value == " " { if correction { correctLastWord() }; learnLastWord() }
         textDocumentProxy.insertText(value)
         typed += value
         undo = nil
@@ -165,6 +167,14 @@ final class KeyboardController: UIInputViewController {
             } else { self?.insert(value) }
         }
     }
+    private func learnLastWord() {
+        guard let word = typed.split(separator: " ").last.map(String.init), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
+        let normalized = word.lowercased()
+        if learned.count < 2000 || learned[normalized] != nil {
+            learned[normalized, default: 0] += 1
+            UserDefaults.standard.set(learned, forKey: "learnedWords")
+        }
+    }
     private func correctLastWord() {
         guard let word = typed.split(separator: " ").last.map(String.init),
               word.count > 2, word.allSatisfy({ $0.isLetter }),
@@ -173,8 +183,11 @@ final class KeyboardController: UIInputViewController {
         let range = NSRange(location: 0, length: (word as NSString).length)
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: target == "en" ? "de" : "en")
         guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: target == "en" ? "de" : "en")?.first, guess != word else { return }
-        // Suggestions only until correction safety is validated on device.
-        preview.text = "Vorschlag: " + guess
+        guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }) else { return }
+        for _ in word { textDocumentProxy.deleteBackward() }
+        textDocumentProxy.insertText(guess)
+        typed = String(typed.dropLast(word.count)) + guess
+        lastCorrection = (word, guess)
     }
     private func menu() {
         if !menuRow.isHidden { menuRow.isHidden = true; return }
@@ -196,9 +209,22 @@ final class KeyboardController: UIInputViewController {
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {
-                self.options(["DE → EN", "EN → DE", "Live", "Apostroph", "Korrektur"]) { [weak self] value in
+                self.options(["DE → EN", "EN → DE", "Live", "Apostroph", "Korrektur", "Wörter"]) { [weak self] value in
                     guard let self else { return }
-                    if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
+                    if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
+                        guard let self else { return }
+                        if option == "Lernen löschen" { self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
+                        else if let last = self.lastCorrection, self.typed.hasSuffix(last.corrected + " "), self.textDocumentProxy.documentContextBeforeInput?.hasSuffix(last.corrected + " ") == true {
+                            for _ in last.corrected + " " { self.textDocumentProxy.deleteBackward() }
+                            self.textDocumentProxy.insertText(last.original + " ")
+                            self.typed = String(self.typed.dropLast(last.corrected.count + 1)) + last.original + " "
+                            self.learned[last.original.lowercased()] = 2
+                            UserDefaults.standard.set(self.learned, forKey: "learnedWords")
+                            self.lastCorrection = nil
+                            self.refresh()
+                        }
+                        self.menuRow.isHidden = true
+                    }; return } else if value == "Live" { self.live.toggle() } else if value == "Apostroph" { self.apostrophes.toggle(); UserDefaults.standard.set(self.apostrophes, forKey: "apostrophes") } else if value == "Korrektur" { self.correction.toggle() } else { self.target = value == "DE → EN" ? "en" : "de" }
                     self.menuRow.isHidden = true
                     self.refresh()
                 }
