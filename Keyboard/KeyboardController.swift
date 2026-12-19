@@ -48,14 +48,48 @@ final class KeyboardController: UIInputViewController {
         let updated = SecItemUpdate(query as CFDictionary, value as CFDictionary)
         let saved = updated == errSecSuccess || (updated == errSecItemNotFound && SecItemAdd(query.merging(value) { _, new in new } as CFDictionary, nil) == errSecSuccess)
         preview.text = saved ? "Verbindung gespeichert" : "Nur für diese Sitzung verbunden"
+        fetchDictionary(force: true)
     }
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
     private var correction = UserDefaults.standard.object(forKey: "correction") as? Bool ?? true
     private let checker = UITextChecker()
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var lastCorrection: (original: String, corrected: String)?
-    private var customWords: [String] { UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? [] }
-    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","Mr","Mrs","Mrs Boobs"]
+    private var customWords: [String] {
+        UserDefaults.standard.stringArray(forKey: "syncedProtectedWords") ?? UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? []
+    }
+    private var dictionaryTask: Task<Void, Never>?
+    private var lastDictionaryFetch = Date.distantPast
+    private func fetchDictionary(force: Bool = false) {
+        guard hasFullAccess, !token.isEmpty, dictionaryTask == nil,
+              force || Date().timeIntervalSince(lastDictionaryFetch) > 15,
+              let base = URL(string: endpoint), base.scheme == "https", base.host != nil else { return }
+        lastDictionaryFetch = Date()
+        let currentEndpoint = endpoint
+        let currentToken = token
+        var req = URLRequest(url: base.deletingLastPathComponent().appendingPathComponent("dictionary"))
+        req.timeoutInterval = 5
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("Bearer " + currentToken, forHTTPHeaderField: "Authorization")
+        dictionaryTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.dictionaryTask = nil }
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard self.endpoint == currentEndpoint, self.token == currentToken,
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      obj["initialized"] as? Bool == true,
+                      let words = obj["words"] as? [String] else { return }
+                UserDefaults.standard.set(words, forKey: "syncedProtectedWords")
+            } catch { /* Retain the last successful offline dictionary. */ }
+        }
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        fetchDictionary(force: true)
+    }
+    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","borh","Mr","Mrs","Mrs Boobs"]
     private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
     private var pending: Task<Void, Never>?
     private var translated: (source: String, result: String)?
@@ -252,6 +286,7 @@ final class KeyboardController: UIInputViewController {
         refresh()
     }
     private func beginEditing() {
+        fetchDictionary()
         ensureDocument()
         draftActive = true
         pending?.cancel()
@@ -364,7 +399,7 @@ final class KeyboardController: UIInputViewController {
                 req.timeoutInterval = 15
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.setValue("Bearer " + self.token, forHTTPHeaderField: "Authorization")
-                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self.customWords])
+                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self.customWords + ["Samma", "borh"]])
                 let (data, response) = try await URLSession.shared.data(for: req)
                 guard !Task.isCancelled, self.requestRevision == revision, self.textDocumentProxy.documentIdentifier == document else { return }
                 if !clipboard, self.visibleDraft() != source { self.refresh(); return }
@@ -474,7 +509,7 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func correctLastWord() {
-        guard let word = typed.split(separator: " ").last.map(String.init),
+        guard dictionaryTask == nil, let word = typed.split(separator: " ").last.map(String.init),
               word.count > 2, word.allSatisfy({ $0.isLetter }),
               lastCorrection?.original.caseInsensitiveCompare(word) != .orderedSame,
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),

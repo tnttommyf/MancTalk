@@ -1,4 +1,6 @@
 import os
+import json
+import tempfile
 import secrets
 import threading
 import time
@@ -28,6 +30,53 @@ def fast_generation_config(model):
 def health():
     return jsonify(status="ok")
 
+def dictionary_path():
+    return os.environ.get("MANCTALK_DICTIONARY_FILE", "/app/data/words.json")
+
+def read_dictionary():
+    try:
+        with open(dictionary_path(), encoding="utf-8") as file:
+            words = json.load(file)
+        if not isinstance(words, list):
+            raise ValueError("invalid dictionary")
+        return words, True
+    except FileNotFoundError:
+        return [], False
+
+def write_dictionary(words):
+    path = dictionary_path()
+    folder = os.path.dirname(path)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False) as file:
+        temporary = file.name
+        try:
+            json.dump(words, file, ensure_ascii=False)
+            file.flush()
+            os.fsync(file.fileno())
+            file.close()
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+@app.route("/dictionary", methods=["GET", "PUT"])
+def dictionary():
+    token = os.environ.get("MANCTALK_TOKEN", "")
+    if not token or not secrets.compare_digest(request.headers.get("Authorization", ""), "Bearer " + token):
+        return jsonify(error="unauthorized"), 401, {"Cache-Control": "no-store"}
+    try:
+        if request.method == "PUT":
+            body = request.get_json(silent=True)
+            words = body.get("words") if isinstance(body, dict) else None
+            if (not isinstance(words, list) or len(words) > 100 or
+                any(not isinstance(w, str) or not w.strip() or len(w) > 80 for w in words)):
+                return jsonify(error="invalid dictionary"), 400, {"Cache-Control": "no-store"}
+            words = list(dict.fromkeys(words))
+            write_dictionary(words)
+        words, initialized = read_dictionary()
+        return jsonify(words=words, initialized=initialized), 200, {"Cache-Control": "no-store"}
+    except (OSError, ValueError):
+        return jsonify(error="dictionary unavailable"), 503, {"Cache-Control": "no-store"}
+
 @app.post("/translate")
 def translate():
     token = os.environ.get("MANCTALK_TOKEN", "")
@@ -54,15 +103,18 @@ def translate():
         "Translate every clause faithfully; never paraphrase into a different proposition. "
         "Style and tone may change wording only, not the meaning. "
         "For Manchester Slang use natural contemporary Manchester English without exaggeration; if slang would change the message, use ordinary English. "
-        "For German use natural German. Preserve protected names Movie, Muvy, Navy, Ruxy, Ruxxy, Cherry, Nicegram, MancTalk, Jürgen, Lisa, Mr, Mrs, Mrs Boobs. "
+        "For German use natural German. Preserve protected names Movie, Muvy, Navy, Ruxy, Ruxxy, Cherry, Nicegram, MancTalk, Jürgen, Lisa, Mr, Mrs, Mrs Boobs, Samma and borh. "
         "Translate Taschenwichser as Pocketwanker in English. Return only the translation."
     )
     words = body.get("protectedWords", [])
-    if isinstance(words, list):
-        words = [w for w in words[:100] if isinstance(w, str) and 0 < len(w) <= 80]
-        if words:
-            import json
-            instruction += " Preserve these literal dictionary entries unchanged: " + json.dumps(words, ensure_ascii=False)
+    words = [w for w in words[:102] if isinstance(w, str) and 0 < len(w) <= 80] if isinstance(words, list) else []
+    try:
+        custom, _ = read_dictionary()
+        words.extend(w for w in custom if isinstance(w, str) and 0 < len(w) <= 80)
+    except (OSError, ValueError):
+        pass
+    if words:
+        instruction += " Preserve these literal dictionary entries unchanged: " + json.dumps(list(dict.fromkeys(words)), ensure_ascii=False)
     payload = {"systemInstruction": {"parts": [{"text": instruction}]}, "contents": [{"parts": [{"text": text}]}]}
     config = fast_generation_config(model)
     if config:

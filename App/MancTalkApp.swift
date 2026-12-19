@@ -19,7 +19,7 @@ struct Home: View {
                 Section("Tastatur") {
                     Text("Einstellungen → Allgemein → Tastatur → Tastaturen → MancTalk. Für Online-Übersetzung vollen Zugriff erlauben.")
                 }
-                Section("Wörterbuch") { NavigationLink("Eigene Wörter verwalten") { DictionaryView() } }
+                Section("Wörterbuch") { NavigationLink("Eigene Wörter verwalten") { DictionaryView(endpoint: endpoint, token: token) } }
                 Section("Server") {
                     TextField("HTTPS Übersetzungs-URL", text: $endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("MancTalk Zugangscode", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -135,24 +135,101 @@ struct Home: View {
 }
 
 struct DictionaryView: View {
-    private let store = UserDefaults(suiteName: "group.com.manctalk.shared")
-    @State private var words: [String] = UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? []
+    let endpoint: String
+    let token: String
+    private let store = UserDefaults.standard
+    private let shared = UserDefaults(suiteName: "group.com.manctalk.shared")
+    @State private var words = UserDefaults.standard.stringArray(forKey: "dictionaryWords") ?? UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? []
     @State private var entry = ""
+    @State private var status = ""
+    @State private var syncing = false
     var body: some View {
         List {
             Section("Geschützte Wörter") {
-                TextField("Wort oder Name", text: $entry).autocorrectionDisabled()
+                TextField("Wort oder Name", text: $entry).autocorrectionDisabled().textInputAutocapitalization(.never)
                 Button("Hinzufügen") {
                     let word = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !word.isEmpty, word.count <= 80, !words.contains(word) else { return }
+                    guard !word.isEmpty, word.count <= 80, words.count < 100,
+                          !words.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) else { return }
                     words.append(word)
-                    save()
                     entry = ""
-                }
+                    save()
+                    Task { await sync() }
+                }.disabled(syncing)
                 ForEach(words, id: \.self) { word in Text(word) }
-                    .onDelete { offsets in words.remove(atOffsets: offsets); save() }
+                    .onDelete { offsets in
+                        guard !syncing else { return }
+                        words.remove(atOffsets: offsets)
+                        save()
+                        Task { await sync() }
+                    }
+            }
+            Section {
+                Text(status).font(.footnote)
+                Button("Jetzt synchronisieren") { Task { await sync() } }.disabled(syncing || token.isEmpty)
+            } footer: {
+                Text("Eigene Wörter werden über deinen MancTalk-Server an die Tastatur übertragen. Samma und borh sind bereits fest geschützt.")
             }
         }.navigationTitle("Wörterbuch").toolbar { EditButton() }
+            .task { await sync() }
     }
-    private func save() { store?.set(words, forKey: "protectedWords") }
+    private func persist() {
+        store.set(words, forKey: "dictionaryWords")
+        shared?.set(words, forKey: "protectedWords")
+    }
+    private func save() {
+        persist()
+        store.set(true, forKey: "dictionaryDirty")
+        status = "Lokal gespeichert – Synchronisierung ausstehend"
+    }
+    @MainActor private func sync() async {
+        guard !syncing else { return }
+        guard !token.isEmpty, let base = URL(string: endpoint), base.scheme == "https", base.host != nil else {
+            status = "Bitte zuerst die Serververbindung einrichten."
+            return
+        }
+        syncing = true
+        status = "Synchronisiere …"
+        defer { syncing = false }
+        let url = base.deletingLastPathComponent().appendingPathComponent("dictionary")
+        do {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 10
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let remote = obj["words"] as? [String], let initialized = obj["initialized"] as? Bool else {
+                status = "Synchronisierung fehlgeschlagen – lokale Wörter bleiben erhalten."
+                return
+            }
+            let migrated = store.string(forKey: "dictionarySyncedEndpoint") == endpoint
+            let dirty = store.bool(forKey: "dictionaryDirty")
+            if !migrated && initialized {
+                for word in remote where !words.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) {
+                    if words.count < 100 { words.append(word) }
+                }
+            }
+            if dirty || !initialized || !migrated {
+                save()
+                req.httpMethod = "PUT"
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: ["words": words])
+                let (_, putResponse) = try await URLSession.shared.data(for: req)
+                guard (putResponse as? HTTPURLResponse)?.statusCode == 200 else {
+                    status = "Lokal gespeichert – Server-Synchronisierung ausstehend."
+                    return
+                }
+            } else {
+                words = remote
+                persist()
+            }
+            store.set(false, forKey: "dictionaryDirty")
+            store.set(endpoint, forKey: "dictionarySyncedEndpoint")
+            status = "Synchronisiert ✓"
+        } catch {
+            status = "Synchronisierung ausstehend – lokale Wörter bleiben erhalten."
+        }
+    }
 }

@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+import tempfile
 from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../Backend"))
 from server import app, fast_generation_config
@@ -8,6 +9,18 @@ from server import app, fast_generation_config
 class BackendTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
+    @patch.dict(os.environ, {"MANCTALK_TOKEN": "test"})
+    def test_dictionary(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"MANCTALK_DICTIONARY_FILE": os.path.join(folder, "words.json")}):
+            headers = {"Authorization": "Bearer test"}
+            self.assertEqual(self.client.get("/dictionary").status_code, 401)
+            self.assertEqual(self.client.put("/dictionary", json={"words": ["borh"]}).status_code, 401)
+            self.assertEqual(self.client.get("/dictionary", headers=headers).json, {"words": [], "initialized": False})
+            self.assertEqual(self.client.put("/dictionary", headers=headers, json={"words": [3]}).status_code, 400)
+            self.assertEqual(self.client.put("/dictionary", headers=headers, json={"words": ["Samma", "borh"]}).status_code, 200)
+            self.assertEqual(self.client.get("/dictionary", headers=headers).json, {"words": ["Samma", "borh"], "initialized": True})
+            self.assertEqual(self.client.put("/dictionary", headers=headers, json={"words": []}).status_code, 200)
+            self.assertEqual(self.client.get("/dictionary", headers=headers).json, {"words": [], "initialized": True})
     def test_health(self):
         self.assertEqual(self.client.get("/health").status_code, 200)
     @patch.dict(os.environ, {"MANCTALK_TOKEN": "test"})
