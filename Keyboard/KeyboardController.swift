@@ -55,7 +55,7 @@ final class KeyboardController: UIInputViewController {
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var lastCorrection: (original: String, corrected: String)?
     private var customWords: [String] { UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? [] }
-    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Summer","Mr","Mrs","Mrs Boobs"]
+    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","Mr","Mrs","Mrs Boobs"]
     private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
     private var pending: Task<Void, Never>?
     private var translated: (source: String, result: String)?
