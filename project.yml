@@ -7,6 +7,10 @@ targets:
     type: application
     platform: iOS
     sources: [App]
+    entitlements:
+      path: App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.manctalk.shared]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.manctalk.app
@@ -19,6 +23,10 @@ targets:
     type: app-extension
     platform: iOS
     sources: [Keyboard]
+    entitlements:
+      path: Keyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.manctalk.shared]
     info:
       path: KeyboardInfo.plist
       properties:
