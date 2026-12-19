@@ -55,7 +55,7 @@ final class KeyboardController: UIInputViewController {
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var lastCorrection: (original: String, corrected: String)?
     private var customWords: [String] { UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? [] }
-    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"]
+    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Summer","Mr","Mrs","Mrs Boobs"]
     private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
     private var pending: Task<Void, Never>?
     private var translated: (source: String, result: String)?
@@ -480,8 +480,15 @@ final class KeyboardController: UIInputViewController {
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
         let range = NSRange(location: 0, length: (word as NSString).length)
-        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: target == "en" ? "de" : "en")
-        guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: target == "en" ? "de" : "en")?.first, guess != word else { return }
+        let otherPrefix = target == "en" ? "en" : "de"
+        let primaryPrefix = target == "en" ? "de" : "en"
+        let available = UITextChecker.availableLanguages
+        // Do not autocorrect a valid English word while composing German, or vice versa.
+        if let other = available.first(where: { $0 == otherPrefix || $0.hasPrefix(otherPrefix + "_") || $0.hasPrefix(otherPrefix + "-") }),
+           checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return }
+        guard let primary = available.first(where: { $0 == primaryPrefix || $0.hasPrefix(primaryPrefix + "_") || $0.hasPrefix(primaryPrefix + "-") }) else { return }
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
+        guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
         guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }),
               isCloseCorrection(word, guess) else { return }
         for _ in word { textDocumentProxy.deleteBackward() }
