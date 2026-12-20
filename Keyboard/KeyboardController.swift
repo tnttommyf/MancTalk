@@ -144,6 +144,7 @@ final class KeyboardController: UIInputViewController {
             self.menuTitle.isHidden = true
         }
     }
+    private var swipeEnabled = UserDefaults.standard.object(forKey: "swipeEnabled") as? Bool ?? false
     private var uppercase = false
     private enum KeyPage: Equatable {
         case letters, numbers, symbols
@@ -371,7 +372,18 @@ final class KeyboardController: UIInputViewController {
         if let first = typingRows.first {
             for row in typingRows.dropFirst() { row.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
         }
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipeSpace(_:)))
+        swipe.direction = .right
+        swipe.cancelsTouchesInView = true
+        space.addGestureRecognizer(swipe)
+        swipe.isEnabled = swipeEnabled
+        spaceSwipe = swipe
         syncCase()
+    }
+    private weak var spaceSwipe: UISwipeGestureRecognizer?
+    @objc private func swipeSpace(_ gesture: UISwipeGestureRecognizer) {
+        guard swipeEnabled, gesture.state == .ended else { return }
+        insert(" ")
     }
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
@@ -461,7 +473,7 @@ final class KeyboardController: UIInputViewController {
         let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 39)
         minimum.priority = .defaultHigh
         minimum.isActive = true
-        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        button.addAction(UIAction { _ in action() }, for: typing && title != "s" ? .touchDown : .touchUpInside)
         return button
     }
     // Import a visible draft explicitly, including text entered by system dictation.
@@ -838,9 +850,9 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func extraSettings() {
-        options(["Apostroph", "Korrektur", "Wörter", "Großschrift", "Lernen"]) { [weak self] value in
+        options(["Apostroph", "Korrektur", "Wörter", "Großschrift", "Lernen", swipeEnabled ? "Swipe an" : "Swipe aus"]) { [weak self] value in
             guard let self else { return }
-                    if value == "Großschrift" { self.capitalization.toggle(); UserDefaults.standard.set(self.capitalization, forKey: "capitalization") } else if value == "Lernen" { self.learning.toggle(); UserDefaults.standard.set(self.learning, forKey: "learning") } else if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
+                    if value.hasPrefix("Swipe ") { self.swipeEnabled.toggle(); UserDefaults.standard.set(self.swipeEnabled, forKey: "swipeEnabled"); self.spaceSwipe?.isEnabled = self.swipeEnabled } else if value == "Großschrift" { self.capitalization.toggle(); UserDefaults.standard.set(self.capitalization, forKey: "capitalization") } else if value == "Lernen" { self.learning.toggle(); UserDefaults.standard.set(self.learning, forKey: "learning") } else if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
                         guard let self else { return }
                         if option == "Lernen löschen" { self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
                         else if let last = self.lastCorrection, self.typed.hasSuffix(last.corrected + " "), self.textDocumentProxy.documentContextBeforeInput?.hasSuffix(last.corrected + " ") == true {
