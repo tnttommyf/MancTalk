@@ -4,6 +4,31 @@ import NaturalLanguage
 private final class MatteKey: UIButton {
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
     var typingHitPadding: CGFloat = 0
+    private var accentGradient: CAGradientLayer?
+
+    func setAccent(_ color: UIColor, foreground: UIColor, gradient colors: [UIColor]? = nil) {
+        restingColor = color
+        backgroundColor = isHighlighted ? color.withAlphaComponent(0.65) : color
+        setTitleColor(foreground, for: .normal)
+        accentGradient?.removeFromSuperlayer()
+        accentGradient = nil
+        if let colors {
+            let gradient = CAGradientLayer()
+            gradient.colors = colors.map { $0.cgColor }
+            gradient.startPoint = CGPoint(x: 0.5, y: 0)
+            gradient.endPoint = CGPoint(x: 0.5, y: 1)
+            gradient.frame = bounds
+            gradient.cornerRadius = layer.cornerRadius
+            gradient.opacity = isHighlighted ? 0.65 : 1
+            layer.insertSublayer(gradient, at: 0)
+            accentGradient = gradient
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        accentGradient?.frame = bounds
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard typingHitPadding > 0 else { return super.point(inside: point, with: event) }
@@ -12,6 +37,7 @@ private final class MatteKey: UIButton {
     override var isHighlighted: Bool {
         didSet {
             backgroundColor = isHighlighted ? restingColor.withAlphaComponent(0.65) : restingColor
+            accentGradient?.opacity = isHighlighted ? 0.65 : 1
         }
     }
 }
@@ -22,6 +48,49 @@ final class KeyboardController: UIInputViewController {
     private var typingRows: [UIStackView] = []
     private let preview = UILabel()
     private var emojiSuggestionKey: UIButton?
+    private enum ButtonColor: String, CaseIterable {
+        case orange = "Orange"
+        case pink = "Pink"
+        case metallicBlue = "Metallic Blau"
+        case red = "Rot"
+    }
+    private var buttonColor = ButtonColor(rawValue: UserDefaults.standard.string(forKey: "translationButtonColor") ?? "") ?? .orange
+    private weak var translationKey: MatteKey?
+
+    private func applyButtonColor() {
+        guard let button = translationKey else { return }
+        let dark = UIColor(white: 0.10, alpha: 1)
+        switch buttonColor {
+        case .orange:
+            button.setAccent(UIColor(red: 1, green: 0.65, blue: 0.21, alpha: 1), foreground: dark)
+        case .pink:
+            button.setAccent(UIColor(red: 1, green: 0.36, blue: 0.65, alpha: 1), foreground: dark)
+        case .metallicBlue:
+            button.setAccent(UIColor(red: 0.38, green: 0.61, blue: 0.86, alpha: 1), foreground: dark,
+                             gradient: [
+                                UIColor(red: 0.68, green: 0.84, blue: 0.98, alpha: 1),
+                                UIColor(red: 0.40, green: 0.64, blue: 0.88, alpha: 1),
+                                UIColor(red: 0.25, green: 0.46, blue: 0.72, alpha: 1)
+                             ])
+        case .red:
+            button.setAccent(UIColor(red: 0.86, green: 0.16, blue: 0.23, alpha: 1), foreground: .white)
+        }
+    }
+
+    private func buttonColorMenu() {
+        let colors = ButtonColor.allCases
+        let labels = colors.map { color in
+            (color == buttonColor ? "✓ " : "") + color.rawValue
+        }
+        options(labels) { [weak self] label in
+            guard let self, let index = labels.firstIndex(of: label) else { return }
+            self.buttonColor = colors[index]
+            UserDefaults.standard.set(self.buttonColor.rawValue, forKey: "translationButtonColor")
+            self.applyButtonColor()
+            self.menuRow.isHidden = true
+            self.menuTitle.isHidden = true
+        }
+    }
     private var uppercase = false
     private enum KeyPage: Equatable {
         case letters, numbers, symbols
@@ -172,6 +241,8 @@ final class KeyboardController: UIInputViewController {
         preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expandPreview)))
         let bee = key("🐝") { [weak self] in self?.menu() }
         let translate = key("⇄", orange: true) { [weak self] in self?.applyTranslation() }
+        translationKey = translate
+        applyButtonColor()
         bee.widthAnchor.constraint(equalToConstant: 40).isActive = true
         translate.widthAnchor.constraint(equalToConstant: 48).isActive = true
         let suggestion = key("🙂") { [weak self] in self?.acceptEmojiSuggestion() }
@@ -314,7 +385,7 @@ final class KeyboardController: UIInputViewController {
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
-    private func key(_ title: String, orange: Bool = false, typing: Bool = false, action: @escaping () -> Void) -> UIButton {
+    private func key(_ title: String, orange: Bool = false, typing: Bool = false, action: @escaping () -> Void) -> MatteKey {
         let button = MatteKey(type: .system)
         // Allow independent keys to be touched while typing with both thumbs.
         button.isExclusiveTouch = false
@@ -697,10 +768,11 @@ final class KeyboardController: UIInputViewController {
                 self.updateEmojiSuggestion()
                 self.request(text, clipboard: true)
             } else {
-                self.options(["Verbinden", "Diktat", "Live", "➡"]) { [weak self] value in
+                self.options(["Verbinden", "Diktat", "Live", "Button-Farbe", "➡"]) { [weak self] value in
                     guard let self else { return }
                     if value == "Verbinden" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.importConnection(); return }
                     if value == "Diktat" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.captureDraft(); return }
+                    if value == "Button-Farbe" { self.buttonColorMenu(); return }
                     if value == "➡" { self.extraSettings(); return }
                     if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") }
                     self.menuRow.isHidden = true; self.menuTitle.isHidden = true
