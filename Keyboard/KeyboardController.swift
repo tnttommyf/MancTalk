@@ -56,6 +56,59 @@ final class KeyboardController: UIInputViewController {
     }
     private var buttonColor = ButtonColor(rawValue: UserDefaults.standard.string(forKey: "translationButtonColor") ?? "") ?? .orange
     private weak var translationKey: MatteKey?
+    private enum MenuEmoji: String, CaseIterable {
+        case bee = "🐝"
+        case santa = "🎅"
+        case spring = "🌸"
+        case snowman = "⛄"
+        case halloween = "🎃"
+        case easter = "🐣"
+        case summer = "☀️"
+        case autumn = "🍂"
+
+        var accessibilityName: String {
+            switch self {
+            case .bee: return "Biene"
+            case .santa: return "Weihnachtsmann"
+            case .spring: return "Frühlingsblüte"
+            case .snowman: return "Schneemann"
+            case .halloween: return "Halloween-Kürbis"
+            case .easter: return "Osterküken"
+            case .summer: return "Sonne"
+            case .autumn: return "Herbstlaub"
+            }
+        }
+    }
+    private var menuEmoji = MenuEmoji(rawValue: UserDefaults.standard.string(forKey: "menuButtonEmoji") ?? "") ?? .bee
+    private weak var menuEmojiKey: MatteKey?
+
+    private func applyMenuEmoji() {
+        menuEmojiKey?.setTitle(menuEmoji.rawValue, for: .normal)
+        menuEmojiKey?.accessibilityLabel = "MancTalk-Menü, " + menuEmoji.accessibilityName
+    }
+
+    private func menuEmojiPicker() {
+        let emojis = MenuEmoji.allCases
+        options(emojis.map { $0.rawValue }) { [weak self] value in
+            guard let self, let emoji = MenuEmoji(rawValue: value) else { return }
+            self.menuEmoji = emoji
+            UserDefaults.standard.set(emoji.rawValue, forKey: "menuButtonEmoji")
+            self.applyMenuEmoji()
+            self.menuRow.isHidden = true
+            self.menuTitle.isHidden = true
+        }
+        for (index, view) in menuRow.arrangedSubviews.enumerated() {
+            guard let button = view as? UIButton, index < emojis.count else { continue }
+            let emoji = emojis[index]
+            button.titleLabel?.font = .systemFont(ofSize: 22)
+            button.accessibilityLabel = emoji.accessibilityName
+            if emoji == menuEmoji {
+                button.layer.borderWidth = 2
+                button.layer.borderColor = UIColor.white.withAlphaComponent(0.7).cgColor
+                button.accessibilityTraits.insert(.selected)
+            }
+        }
+    }
 
     private func applyButtonColor() {
         guard let button = translationKey else { return }
@@ -240,6 +293,8 @@ final class KeyboardController: UIInputViewController {
         preview.isUserInteractionEnabled = true
         preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expandPreview)))
         let bee = key("🐝") { [weak self] in self?.menu() }
+        menuEmojiKey = bee
+        applyMenuEmoji()
         let translate = key("⇄", orange: true) { [weak self] in self?.applyTranslation() }
         translationKey = translate
         applyButtonColor()
@@ -581,7 +636,7 @@ final class KeyboardController: UIInputViewController {
         guard hasFullAccess, let url = URL(string: endpoint), url.scheme == "https", url.host != nil else {
             preview.text = "Backend noch nicht verbunden"; return
         }
-        guard !token.isEmpty else { preview.text = "🐝 → Einstellungen → Verbinden"; return }
+        guard !token.isEmpty else { preview.text = menuEmoji.rawValue + " → Einstellungen → Verbinden"; return }
         preview.text = "Übersetze …"
         let language = clipboard ? clipboardTarget(source) : target
         let currentStyle = style, currentTone = tone
@@ -768,11 +823,12 @@ final class KeyboardController: UIInputViewController {
                 self.updateEmojiSuggestion()
                 self.request(text, clipboard: true)
             } else {
-                self.options(["Verbinden", "Diktat", "Live", "Button-Farbe", "➡"]) { [weak self] value in
+                self.options(["Verbinden", "Diktat", "Live", "Button-Farbe", "Emoji", "➡"]) { [weak self] value in
                     guard let self else { return }
                     if value == "Verbinden" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.importConnection(); return }
                     if value == "Diktat" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.captureDraft(); return }
                     if value == "Button-Farbe" { self.buttonColorMenu(); return }
+                    if value == "Emoji" { self.menuEmojiPicker(); return }
                     if value == "➡" { self.extraSettings(); return }
                     if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") }
                     self.menuRow.isHidden = true; self.menuTitle.isHidden = true
