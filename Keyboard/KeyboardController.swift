@@ -17,6 +17,43 @@ final class KeyboardController: UIInputViewController {
     private let preview = UILabel()
     private var emojiSuggestionKey: UIButton?
     private var uppercase = false
+    private enum KeyPage: Equatable {
+        case letters, numbers, symbols
+
+        var next: KeyPage {
+            switch self {
+            case .letters: return .numbers
+            case .numbers: return .symbols
+            case .symbols: return .letters
+            }
+        }
+
+        var switchTitle: String {
+            switch self {
+            case .letters: return "123"
+            case .numbers: return "#+="
+            case .symbols: return "ABC"
+            }
+        }
+
+        // Match the existing letter slots: 11 + 11 + 7.
+        var characters: [String] {
+            switch self {
+            case .letters: return []
+            case .numbers:
+                return ["1","2","3","4","5","6","7","8","9","0","+",
+                        "-","×","÷","=","%","€","$","£","¥","°","#",
+                        ".",",",":","/","(",")","*"]
+            case .symbols:
+                return [".",",","!","?",":",";","'","\"","„","“","”",
+                        "@","#","&","_","-","/","\\","(",")","[","]",
+                        "{","}","<",">","|","~","…"]
+            }
+        }
+    }
+    private var keyPage: KeyPage = .letters
+    private var pageSwitchKey: UIButton?
+    private var longSRecognizer: UILongPressGestureRecognizer?
     private var letterKeys: [(UIButton, String)] = []
     private var shiftKey: UIButton?
     private var sessionConfig: (endpoint: String, token: String)?
@@ -182,6 +219,7 @@ final class KeyboardController: UIInputViewController {
         typingRows.append(third)
         stack.addArrangedSubview(third)
         let nums = key("123") { [weak self] in self?.symbols() }
+        pageSwitchKey = nums
         let emoji = key("😊") { [weak self] in self?.emojiMenu() }
         let space = key("DE EN") { [weak self] in self?.insert(" ") }
         let enter = key("↵") { [weak self] in self?.insert("\n") }
@@ -217,27 +255,46 @@ final class KeyboardController: UIInputViewController {
     }
     private var activeUppercase: Bool { uppercase != isCapitalStart() }
     private func syncCase() {
-        for (button, letter) in letterKeys { button.setTitle(activeUppercase ? letter.uppercased() : letter, for: .normal) }
-        shiftKey?.setTitle(activeUppercase ? "⬆" : "⇧", for: .normal)
-        shiftKey?.setTitleColor(activeUppercase ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
+        let characters = keyPage.characters
+        for (index, entry) in letterKeys.enumerated() {
+            let (button, letter) = entry
+            let title = keyPage == .letters ? (activeUppercase ? letter.uppercased() : letter) : characters[index]
+            button.setTitle(title, for: .normal)
+        }
+        let lettersVisible = keyPage == .letters
+        shiftKey?.setTitle(lettersVisible && activeUppercase ? "⬆" : "⇧", for: .normal)
+        shiftKey?.setTitleColor(lettersVisible && activeUppercase ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
+        shiftKey?.isEnabled = lettersVisible
+        pageSwitchKey?.setTitle(keyPage.switchTitle, for: .normal)
     }
-    private func toggleShift() { uppercase.toggle(); syncCase() }
+    private func toggleShift() {
+        guard keyPage == .letters else { return }
+        uppercase.toggle()
+        syncCase()
+    }
     private func letterKey(_ letter: String) -> UIButton {
+        let index = letterKeys.count
         let button = key(letter) { [weak self] in
             guard let self else { return }
-            let value = self.activeUppercase ? letter.uppercased() : letter
-            self.uppercase = false
-            self.insert(value)
+            if self.keyPage == .letters {
+                let value = self.activeUppercase ? letter.uppercased() : letter
+                self.uppercase = false
+                self.insert(value)
+            } else {
+                self.insert(self.keyPage.characters[index])
+            }
         }
         button.titleLabel?.font = .systemFont(ofSize: 24, weight: .regular)
         letterKeys.append((button, letter))
         if letter == "s" {
-            button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longS(_:))))
+            let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(longS(_:)))
+            longSRecognizer = recognizer
+            button.addGestureRecognizer(recognizer)
         }
         return button
     }
     @objc private func longS(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else { return }
+        guard keyPage == .letters, recognizer.state == .began else { return }
         uppercase = false
         insert("ß")
     }
@@ -529,14 +586,10 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func symbols() {
-        options(["1","2","3","4","5","6","7","8","9","0","➡"]) { [weak self] value in
-            if value == "➡" {
-                self?.options(["!","?",",",".","@","#","€","&","-","'","✕"]) { [weak self] symbol in
-                    if symbol == "✕" { self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true }
-                    else { self?.insert(symbol) }
-                }
-            } else { self?.insert(value) }
-        }
+        // Reuse the same buttons and constraints; never open a menu or resize the keyboard.
+        keyPage = keyPage.next
+        longSRecognizer?.isEnabled = keyPage == .letters
+        syncCase()
     }
     private func emojiMenu() {
         options(["😂","❤️","😘","🥰","👍","🐝","😊","➡"]) { [weak self] value in
