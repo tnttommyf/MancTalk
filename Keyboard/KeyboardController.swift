@@ -3,6 +3,12 @@ import Security
 import NaturalLanguage
 private final class MatteKey: UIButton {
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
+    var typingHitPadding: CGFloat = 0
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard typingHitPadding > 0 else { return super.point(inside: point, with: event) }
+        return bounds.insetBy(dx: -typingHitPadding, dy: -typingHitPadding).contains(point)
+    }
     override var isHighlighted: Bool {
         didSet {
             backgroundColor = isHighlighted ? restingColor.withAlphaComponent(0.65) : restingColor
@@ -256,16 +262,23 @@ final class KeyboardController: UIInputViewController {
     private var activeUppercase: Bool { uppercase != isCapitalStart() }
     private func syncCase() {
         let characters = keyPage.characters
+        let lettersVisible = keyPage == .letters
+        // Reading document context crosses into the host app. Do it once, not for each key.
+        let showUppercase = lettersVisible && activeUppercase
         for (index, entry) in letterKeys.enumerated() {
             let (button, letter) = entry
-            let title = keyPage == .letters ? (activeUppercase ? letter.uppercased() : letter) : characters[index]
-            button.setTitle(title, for: .normal)
+            let title = lettersVisible ? (showUppercase ? letter.uppercased() : letter) : characters[index]
+            if button.title(for: .normal) != title { button.setTitle(title, for: .normal) }
         }
-        let lettersVisible = keyPage == .letters
-        shiftKey?.setTitle(lettersVisible && activeUppercase ? "⬆" : "⇧", for: .normal)
-        shiftKey?.setTitleColor(lettersVisible && activeUppercase ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
-        shiftKey?.isEnabled = lettersVisible
-        pageSwitchKey?.setTitle(keyPage.switchTitle, for: .normal)
+        let shiftTitle = showUppercase ? "⬆" : "⇧"
+        if shiftKey?.title(for: .normal) != shiftTitle {
+            shiftKey?.setTitle(shiftTitle, for: .normal)
+            shiftKey?.setTitleColor(showUppercase ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
+        }
+        if shiftKey?.isEnabled != lettersVisible { shiftKey?.isEnabled = lettersVisible }
+        if pageSwitchKey?.title(for: .normal) != keyPage.switchTitle {
+            pageSwitchKey?.setTitle(keyPage.switchTitle, for: .normal)
+        }
     }
     private func toggleShift() {
         guard keyPage == .letters else { return }
@@ -274,7 +287,7 @@ final class KeyboardController: UIInputViewController {
     }
     private func letterKey(_ letter: String) -> UIButton {
         let index = letterKeys.count
-        let button = key(letter) { [weak self] in
+        let button = key(letter, typing: true) { [weak self] in
             guard let self else { return }
             if self.keyPage == .letters {
                 let value = self.activeUppercase ? letter.uppercased() : letter
@@ -301,8 +314,12 @@ final class KeyboardController: UIInputViewController {
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
-    private func key(_ title: String, orange: Bool = false, action: @escaping () -> Void) -> UIButton {
+    private func key(_ title: String, orange: Bool = false, typing: Bool = false, action: @escaping () -> Void) -> UIButton {
         let button = MatteKey(type: .system)
+        // Allow independent keys to be touched while typing with both thumbs.
+        button.isExclusiveTouch = false
+        // Use the existing 5-point gaps as forgiving hit targets, without changing layout.
+        if typing { button.typingHitPadding = 2.5 }
         button.setTitle(title, for: .normal)
         button.setTitleColor(orange ? UIColor(white: 0.10, alpha: 1) : .white, for: .normal)
         let modifier = ["⇧", "⌫", "123", "😊", "↵", "DE EN", "🐝"].contains(title)
@@ -355,14 +372,14 @@ final class KeyboardController: UIInputViewController {
         undo = nil
         refresh()
     }
-    private func beginEditing() {
+    private func beginEditing(captureCurrentDraft: Bool = false) {
         fetchDictionary()
         ensureDocument()
         draftActive = true
         pending?.cancel()
         requestRevision = UUID()
         changingDraft = true
-        typed = visibleDraft() ?? typed
+        if captureCurrentDraft { typed = visibleDraft() ?? typed }
         undo = nil
         clipboardMode = false
     }
@@ -404,7 +421,8 @@ final class KeyboardController: UIInputViewController {
         refresh()
     }
     private func insert(_ value: String) {
-        beginEditing()
+        // Only space-driven correction/learning requires the draft before insertion.
+        beginEditing(captureCurrentDraft: value == " ")
         if value == " " && cursorAtEnd { if correction { correctLastWord() }; learnLastWord() }
         textDocumentProxy.insertText(value)
         finishEditing()
@@ -443,11 +461,14 @@ final class KeyboardController: UIInputViewController {
     }
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // Our own editing path already synchronizes case and refreshes once after insertion.
+        guard !changingDraft else { return }
         ensureDocument()
         syncCase()
-        if !changingDraft { updateEmojiSuggestion() }
-        guard draftActive, !changingDraft, !clipboardMode else { return }
-        guard visibleDraft() != typed else { return }
+        guard draftActive, !clipboardMode, visibleDraft() != typed else {
+            updateEmojiSuggestion()
+            return
+        }
         undo = nil
         refresh()
     }
