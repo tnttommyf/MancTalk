@@ -1,6 +1,12 @@
 import UIKit
 import Security
 import NaturalLanguage
+// Let hit testing reach the keys in the eight-point gaps between rows.
+private final class InputRow: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -2.5, dy: -4).contains(point)
+    }
+}
 private final class MatteKey: UIButton {
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
     var typingHitPadding: CGFloat = 0
@@ -32,7 +38,7 @@ private final class MatteKey: UIButton {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard typingHitPadding > 0 else { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -typingHitPadding, dy: -typingHitPadding).contains(point)
+        return bounds.insetBy(dx: -typingHitPadding, dy: -4).contains(point)
     }
     override var isHighlighted: Bool {
         didSet {
@@ -324,14 +330,14 @@ final class KeyboardController: UIInputViewController {
         stack.addArrangedSubview(menuTitle)
         stack.addArrangedSubview(menuRow)
         for letters in ["qwertzuiopü", "asdfghjklöä"] {
-            let row = UIStackView()
+            let row = InputRow()
             row.distribution = .fillEqually
             row.spacing = 5
             for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
             typingRows.append(row)
             stack.addArrangedSubview(row)
         }
-        let third = UIStackView()
+        let third = InputRow()
         third.spacing = 5
         let shift = key("⇧") { [weak self] in self?.toggleShift() }
         shiftKey = shift
@@ -360,7 +366,7 @@ final class KeyboardController: UIInputViewController {
         emoji.titleLabel?.font = .systemFont(ofSize: 19)
         space.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
         enter.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
-        let bottom = UIStackView(arrangedSubviews: [nums, emoji, space, enter])
+        let bottom = InputRow(arrangedSubviews: [nums, emoji, space, enter])
         bottom.distribution = .fill
         bottom.spacing = 6
         nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.105).isActive = true
@@ -374,7 +380,7 @@ final class KeyboardController: UIInputViewController {
         }
         let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipeSpace(_:)))
         swipe.direction = .right
-        swipe.cancelsTouchesInView = true
+        swipe.cancelsTouchesInView = false
         space.addGestureRecognizer(swipe)
         swipe.isEnabled = swipeEnabled
         spaceSwipe = swipe
@@ -382,8 +388,8 @@ final class KeyboardController: UIInputViewController {
     }
     private weak var spaceSwipe: UISwipeGestureRecognizer?
     @objc private func swipeSpace(_ gesture: UISwipeGestureRecognizer) {
-        guard swipeEnabled, gesture.state == .ended else { return }
-        insert(" ")
+        guard swipeEnabled, gesture.state == .ended, deferredKey === gesture.view else { return }
+        commitTap()
     }
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
@@ -440,12 +446,14 @@ final class KeyboardController: UIInputViewController {
         if letter == "s" {
             let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(longS(_:)))
             longSRecognizer = recognizer
+            recognizer.cancelsTouchesInView = false
             button.addGestureRecognizer(recognizer)
         }
         return button
     }
     @objc private func longS(_ recognizer: UILongPressGestureRecognizer) {
-        guard keyPage == .letters, recognizer.state == .began else { return }
+        guard keyPage == .letters, recognizer.state == .began, deferredKey === recognizer.view else { return }
+        discardTap()
         uppercase = false
         insert("ß")
     }
@@ -457,7 +465,7 @@ final class KeyboardController: UIInputViewController {
         // Allow independent keys to be touched while typing with both thumbs.
         button.isExclusiveTouch = false
         // Use the existing 5-point gaps as forgiving hit targets, without changing layout.
-        if typing { button.typingHitPadding = 2.5 }
+        if typing || ["⇧", "⌫", "DE EN", "↵"].contains(title) { button.typingHitPadding = 2.5 }
         button.setTitle(title, for: .normal)
         button.setTitleColor(orange ? UIColor(white: 0.10, alpha: 1) : .white, for: .normal)
         let modifier = ["⇧", "⌫", "123", "😊", "↵", "DE EN", "🐝"].contains(title)
@@ -473,11 +481,44 @@ final class KeyboardController: UIInputViewController {
         let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 39)
         minimum.priority = .defaultHigh
         minimum.isActive = true
-        button.addAction(UIAction { _ in action() }, for: typing && title != "s" ? .touchDown : .touchUpInside)
+        let immediate = typing || ["⇧", "⌫", "DE EN", "↵"].contains(title)
+        button.addAction(UIAction { [weak self, weak button] _ in
+            guard let self, let button else { return }
+            self.commitTap()
+            guard immediate else { return }
+            // Only defer keys that can still turn into a different gesture.
+            if (title == "s" && self.keyPage == .letters) || (title == "DE EN" && self.swipeEnabled) {
+                self.deferredKey = button
+                self.deferredAction = action
+            } else {
+                action()
+            }
+        }, for: .touchDown)
+        if !immediate {
+            button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        } else if title == "s" || title == "DE EN" {
+            button.addAction(UIAction { [weak self, weak button] _ in
+                if self?.deferredKey === button { self?.commitTap() }
+            }, for: [.touchUpInside, .touchUpOutside])
+            button.addAction(UIAction { [weak self, weak button] _ in
+                if self?.deferredKey === button { self?.discardTap() }
+            }, for: .touchCancel)
+        }
         return button
     }
     // Import a visible draft explicitly, including text entered by system dictation.
     // Never delete text outside the verified visible context.
+    private weak var deferredKey: UIButton?
+    private var deferredAction: (() -> Void)?
+    private func discardTap() {
+        deferredKey = nil
+        deferredAction = nil
+    }
+    private func commitTap() {
+        let action = deferredAction
+        discardTap()
+        action?()
+    }
     private func ensureDocument() {
         let id = textDocumentProxy.documentIdentifier
         guard draftDocument != id else { return }
@@ -511,13 +552,12 @@ final class KeyboardController: UIInputViewController {
         refresh()
     }
     private func beginEditing(captureCurrentDraft: Bool = false) {
-        fetchDictionary()
         ensureDocument()
         draftActive = true
         pending?.cancel()
         requestRevision = UUID()
         changingDraft = true
-        if captureCurrentDraft { typed = visibleDraft() ?? typed }
+        if captureCurrentDraft { typed = textDocumentProxy.documentContextBeforeInput ?? "" }
         undo = nil
         clipboardMode = false
     }
@@ -527,9 +567,36 @@ final class KeyboardController: UIInputViewController {
                                       after: textDocumentProxy.documentContextAfterInput ?? "",
                                       selected: textDocumentProxy.selectedText)
     }
+    private var wordChoice: (prefix: String, replacement: String, document: UUID)?
+    private func wordSuggestion() -> (String, String, UUID)? {
+        let proxy = textDocumentProxy
+        guard correction, cursorAtEnd, (proxy.selectedText ?? "").isEmpty,
+              let before = proxy.documentContextBeforeInput,
+              let word = InputWord.suffix(before), (2...40).contains(word.count) else { return nil }
+        let range = NSRange(word.startIndex..., in: word)
+        let code = target == "en" ? "de" : "en"
+        guard let language = UITextChecker.availableLanguages.first(where: { $0.prefix(2) == code }) else { return nil }
+        let completions = checker.completions(forPartialWordRange: range, in: word, language: language) ?? []
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
+        let guesses = miss == range ? checker.guesses(forWordRange: range, in: word, language: language) ?? [] : []
+        guard let result = (completions + guesses).first(where: {
+            $0 != word && !$0.isEmpty && $0.allSatisfy { $0.isLetter }
+        }) else { return nil }
+        return (word, result, proxy.documentIdentifier)
+    }
     private func updateEmojiSuggestion() {
         guard let button = emojiSuggestionKey else { return }
+        wordChoice = nil
         guard !clipboardMode, let match = currentEmojiSuggestion() else {
+            if !clipboardMode, let choice = wordSuggestion() {
+                wordChoice = choice
+                button.titleLabel?.adjustsFontSizeToFitWidth = true
+                button.titleLabel?.minimumScaleFactor = 0.42
+                button.setTitle(choice.1, for: .normal)
+                button.accessibilityLabel = "Wortvorschlag " + choice.1
+                button.isHidden = false
+                return
+            }
             button.isHidden = true
             return
         }
@@ -538,6 +605,20 @@ final class KeyboardController: UIInputViewController {
         button.isHidden = false
     }
     private func acceptEmojiSuggestion() {
+        if let choice = wordChoice {
+            let proxy = textDocumentProxy
+            guard !clipboardMode, correction, proxy.documentIdentifier == choice.document,
+                  cursorAtEnd, (proxy.selectedText ?? "").isEmpty,
+                  InputWord.suffix(proxy.documentContextBeforeInput ?? "") == choice.prefix else {
+                updateEmojiSuggestion()
+                return
+            }
+            beginEditing()
+            for _ in choice.prefix { proxy.deleteBackward() }
+            proxy.insertText(choice.replacement)
+            finishEditing()
+            return
+        }
         guard !clipboardMode, let match = currentEmojiSuggestion(),
               emojiSuggestionKey?.title(for: .normal) == match.emoji,
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(match.suffix) == true else {
@@ -555,13 +636,26 @@ final class KeyboardController: UIInputViewController {
     }
     private func finishEditing() {
         changingDraft = false
+        translated = nil
         syncCase()
-        refresh()
+        scheduleRefresh()
+    }
+    private var refreshTask: Task<Void, Never>?
+    private func scheduleRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 65_000_000) } catch { return }
+            self?.fetchDictionary()
+            self?.refresh()
+        }
     }
     private func insert(_ value: String) {
         // Only space-driven correction/learning requires the draft before insertion.
         beginEditing(captureCurrentDraft: value == " ")
-        if value == " " && cursorAtEnd { if correction { correctLastWord() }; learnLastWord() }
+        if value == " ", cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty {
+            if correction { correctLastWord() }
+            learnLastWord()
+        }
         textDocumentProxy.insertText(value)
         finishEditing()
     }
@@ -589,6 +683,7 @@ final class KeyboardController: UIInputViewController {
         deleteTimer = nil
     }
     override func viewWillDisappear(_ animated: Bool) {
+        discardTap()
         stopDeleting()
         super.viewWillDisappear(animated)
     }
@@ -603,6 +698,7 @@ final class KeyboardController: UIInputViewController {
         guard !changingDraft else { return }
         ensureDocument()
         syncCase()
+        if refreshTask != nil { return }
         guard draftActive, !clipboardMode, visibleDraft() != typed else {
             updateEmojiSuggestion()
             return
@@ -611,6 +707,8 @@ final class KeyboardController: UIInputViewController {
         refresh()
     }
     private func refresh() {
+        refreshTask?.cancel()
+        refreshTask = nil
         pending?.cancel()
         requestRevision = UUID()
         translated = nil
@@ -760,7 +858,7 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func learnLastWord() {
-        guard learning, let word = typed.split(separator: " ").last.map(String.init), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
+        guard learning, let word = InputWord.suffix(typed), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
         let normalized = word.lowercased()
         if learned.count < 2000 || learned[normalized] != nil {
             learned[normalized, default: 0] += 1
@@ -768,10 +866,9 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func correctLastWord() {
-        guard dictionaryTask == nil, let word = typed.split(separator: " ").last.map(String.init),
-              word.count > 2, word.allSatisfy({ $0.isLetter }),
+        guard let word = InputWord.suffix(typed),
+              word.count > 2, word.count <= 40, word.allSatisfy({ $0.isLetter }),
               EmojiSuggestions.match(before: word) == nil,
-              lastCorrection?.original.caseInsensitiveCompare(word) != .orderedSame,
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
         let range = NSRange(location: 0, length: (word as NSString).length)
@@ -783,31 +880,13 @@ final class KeyboardController: UIInputViewController {
            checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return }
         guard let primary = available.first(where: { $0 == primaryPrefix || $0.hasPrefix(primaryPrefix + "_") || $0.hasPrefix(primaryPrefix + "-") }) else { return }
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
-        guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
+        guard miss == range, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
         guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }),
-              isCloseCorrection(word, guess) else { return }
+              InputWord.isCloseCorrection(word, guess) else { return }
         for _ in word { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(guess)
         typed = String(typed.dropLast(word.count)) + guess
         lastCorrection = (word, guess)
-    }
-    private func isCloseCorrection(_ original: String, _ candidate: String) -> Bool {
-        let a = Array(original.lowercased()), b = Array(candidate.lowercased())
-        guard abs(a.count - b.count) <= 1 else { return false }
-        if a.count == b.count {
-            let mismatch = a.indices.filter { a[$0] != b[$0] }
-            if mismatch.count <= 1 { return true }
-            return mismatch.count == 2 && mismatch[1] == mismatch[0] + 1 &&
-                a[mismatch[0]] == b[mismatch[1]] && a[mismatch[1]] == b[mismatch[0]]
-        }
-        let short = a.count < b.count ? a : b
-        let long = a.count < b.count ? b : a
-        for index in long.indices {
-            var copy = long
-            copy.remove(at: index)
-            if copy == short { return true }
-        }
-        return false
     }
     private func menu() {
         if !menuRow.isHidden { menuRow.isHidden = true; menuTitle.isHidden = true; return }
@@ -831,6 +910,8 @@ final class KeyboardController: UIInputViewController {
                 if let data = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String], obj["type"] == "MancTalkConnectionV1" {
                     self.preview.text = "Zugangscode: Einstellungen → Verbinden"; return
                 }
+                self.refreshTask?.cancel()
+                self.refreshTask = nil
                 self.clipboardMode = true
                 self.updateEmojiSuggestion()
                 self.request(text, clipboard: true)
