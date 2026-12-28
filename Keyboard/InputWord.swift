@@ -1,6 +1,24 @@
 import Foundation
 
 enum InputWord {
+    static func nextWords(_ text: String) -> [String] {
+        let start = ["Ich", "Hallo", "Ja"]
+        guard let last = text.last else { return start }
+        guard last.isWhitespace else { return [] }
+        if last.isNewline { return start }
+        let previous = text.split(whereSeparator: { $0.isWhitespace }).last ?? ""
+        if previous.isEmpty || previous.last.map({ ".!?".contains($0) }) == true { return start }
+        switch previous.lowercased() {
+        case "ich": return ["bin", "habe", "kann"]
+        case "du": return ["bist", "hast", "kannst"]
+        case "wir": return ["sind", "haben", "können"]
+        case "wie": return ["geht", "ist", "war"]
+        case "guten": return ["Morgen", "Tag", "Abend"]
+        case "hallo": return ["du", "mein", "zusammen"]
+        default: return ["und", "ich", "das"]
+        }
+    }
+
     static func suffix(_ text: String) -> String? {
         let word = String(text.reversed().prefix { $0.isLetter }.reversed())
         return word.isEmpty ? nil : word
