@@ -1,7 +1,17 @@
 import UIKit
 import Security
 import NaturalLanguage
+// Include the gaps in touch targets without changing key frames.
+private final class TypingRow: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -spacing / 2, dy: -4).contains(point)
+    }
+}
 private final class MatteKey: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let row = superview as? TypingRow else { return super.point(inside: point, with: event) }
+        return bounds.insetBy(dx: -row.spacing / 2, dy: -4).contains(point)
+    }
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
     override var isHighlighted: Bool {
         didSet {
@@ -15,7 +25,6 @@ final class KeyboardController: UIInputViewController {
     private var deleteTimer: Timer?
     private var typingRows: [UIStackView] = []
     private let preview = UILabel()
-    private var emojiSuggestionKey: UIButton?
     private var uppercase = false
     private var letterKeys: [(UIButton, String)] = []
     private var shiftKey: UIButton?
@@ -90,7 +99,6 @@ final class KeyboardController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         fetchDictionary(force: true)
-        updateEmojiSuggestion()
     }
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","borh","Mr","Mrs","Mrs Boobs"]
     private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
@@ -111,11 +119,11 @@ final class KeyboardController: UIInputViewController {
         restoreConnection()
         view.backgroundColor = UIColor(red: 0.075, green: 0.08, blue: 0.095, alpha: 1)
         stack.axis = .vertical
-        stack.spacing = 9
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        let height = view.heightAnchor.constraint(equalToConstant: 318)
+        let height = view.heightAnchor.constraint(equalToConstant: 273)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         preferredHeight = height
@@ -131,15 +139,7 @@ final class KeyboardController: UIInputViewController {
         let translate = key("⇄", orange: true) { [weak self] in self?.applyTranslation() }
         bee.widthAnchor.constraint(equalToConstant: 40).isActive = true
         translate.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        let suggestion = key("🙂") { [weak self] in self?.acceptEmojiSuggestion() }
-        suggestion.titleLabel?.font = .systemFont(ofSize: 24)
-        suggestion.accessibilityLabel = "Emoji-Vorschlag"
-        suggestion.isHidden = true
-        let suggestionWidth = suggestion.widthAnchor.constraint(equalToConstant: 42)
-        suggestionWidth.priority = UILayoutPriority(999)
-        suggestionWidth.isActive = true
-        emojiSuggestionKey = suggestion
-        let header = UIStackView(arrangedSubviews: [bee, preview, suggestion, translate])
+        let header = UIStackView(arrangedSubviews: [bee, preview, translate])
         header.spacing = 6
         header.heightAnchor.constraint(equalToConstant: 42).isActive = true
         stack.addArrangedSubview(header)
@@ -154,21 +154,21 @@ final class KeyboardController: UIInputViewController {
         stack.addArrangedSubview(menuTitle)
         stack.addArrangedSubview(menuRow)
         for letters in ["qwertzuiopü", "asdfghjklöä"] {
-            let row = UIStackView()
+            let row = TypingRow()
             row.distribution = .fillEqually
             row.spacing = 5
             for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
             typingRows.append(row)
             stack.addArrangedSubview(row)
         }
-        let third = UIStackView()
+        let third = TypingRow()
         third.spacing = 5
-        let shift = key("⇧") { [weak self] in self?.toggleShift() }
+        let shift = key("⇧", typing: true) { [weak self] in self?.toggleShift() }
         shiftKey = shift
         third.addArrangedSubview(shift)
         let middle = "yxcvbnm".map { letterKey(String($0)) }
         for item in middle { third.addArrangedSubview(item) }
-        let back = key("⌫") { [weak self] in self?.erase() }
+        let back = key("⌫", typing: true) { [weak self] in self?.erase() }
         let holdDelete = UILongPressGestureRecognizer(target: self, action: #selector(holdDelete(_:)))
         holdDelete.minimumPressDuration = 0.32
         holdDelete.cancelsTouchesInView = true
@@ -183,16 +183,20 @@ final class KeyboardController: UIInputViewController {
         stack.addArrangedSubview(third)
         let nums = key("123") { [weak self] in self?.symbols() }
         let emoji = key("😊") { [weak self] in self?.emojiMenu() }
-        let space = key("DE EN") { [weak self] in self?.insert(" ") }
-        let enter = key("↵") { [weak self] in self?.insert("\n") }
-        let bottom = UIStackView(arrangedSubviews: [nums, emoji, space, enter])
+        let space = key("DE EN", typing: true) { [weak self] in self?.insert(" ") }
+        let enter = key("↵", typing: true) { [weak self] in self?.insert("\n") }
+        nums.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+        emoji.titleLabel?.font = .systemFont(ofSize: 19)
+        space.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        enter.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+        let bottom = TypingRow(arrangedSubviews: [nums, emoji, space, enter])
         bottom.distribution = .fill
         bottom.spacing = 6
-        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.115).isActive = true
+        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.105).isActive = true
         emoji.widthAnchor.constraint(equalTo: nums.widthAnchor).isActive = true
-        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.24).isActive = true
+        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.22).isActive = true
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        typingRows.append(bottom)
+        bottom.heightAnchor.constraint(equalToConstant: 43).isActive = true
         stack.addArrangedSubview(bottom)
         if let first = typingRows.first {
             for row in typingRows.dropFirst() { row.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
@@ -203,7 +207,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillLayoutSubviews()
         let compact = traitCollection.verticalSizeClass == .compact
         let menuVisible = !menuRow.isHidden
-        let desired: CGFloat = compact ? (menuVisible ? 320 : 258) : (menuVisible ? 424 : 318)
+        let desired: CGFloat = compact ? (menuVisible ? 315 : 249) : (menuVisible ? 379 : 273)
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
@@ -213,13 +217,17 @@ final class KeyboardController: UIInputViewController {
     }
     private var activeUppercase: Bool { uppercase != isCapitalStart() }
     private func syncCase() {
-        for (button, letter) in letterKeys { button.setTitle(activeUppercase ? letter.uppercased() : letter, for: .normal) }
-        shiftKey?.setTitle(activeUppercase ? "⬆" : "⇧", for: .normal)
-        shiftKey?.setTitleColor(activeUppercase ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
+        let upper = activeUppercase
+        for (button, letter) in letterKeys {
+            let title = upper ? letter.uppercased() : letter
+            if button.title(for: .normal) != title { button.setTitle(title, for: .normal) }
+        }
+        shiftKey?.setTitle(upper ? "⬆" : "⇧", for: .normal)
+        shiftKey?.setTitleColor(upper ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
     }
     private func toggleShift() { uppercase.toggle(); syncCase() }
     private func letterKey(_ letter: String) -> UIButton {
-        let button = key(letter) { [weak self] in
+        let button = key(letter, typing: true) { [weak self] in
             guard let self else { return }
             let value = self.activeUppercase ? letter.uppercased() : letter
             self.uppercase = false
@@ -228,19 +236,22 @@ final class KeyboardController: UIInputViewController {
         button.titleLabel?.font = .systemFont(ofSize: 24, weight: .regular)
         letterKeys.append((button, letter))
         if letter == "s" {
-            button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longS(_:))))
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(longS(_:)))
+            hold.cancelsTouchesInView = false
+            button.addGestureRecognizer(hold)
         }
         return button
     }
     @objc private func longS(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else { return }
+        guard recognizer.state == .began, pendingS != nil else { return }
+        pendingS = nil
         uppercase = false
         insert("ß")
     }
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
-    private func key(_ title: String, orange: Bool = false, action: @escaping () -> Void) -> UIButton {
+    private func key(_ title: String, orange: Bool = false, typing: Bool = false, action: @escaping () -> Void) -> UIButton {
         let button = MatteKey(type: .system)
         button.setTitle(title, for: .normal)
         button.setTitleColor(orange ? UIColor(white: 0.10, alpha: 1) : .white, for: .normal)
@@ -257,8 +268,27 @@ final class KeyboardController: UIInputViewController {
         let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 39)
         minimum.priority = .defaultHigh
         minimum.isActive = true
-        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        button.isExclusiveTouch = false
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.commitS()
+            if typing && title == "s" { self.pendingS = action }
+            else if typing { action() }
+        }, for: .touchDown)
+        if !typing {
+            button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        } else if title == "s" {
+            button.addAction(UIAction { [weak self] _ in self?.commitS() }, for: [.touchUpInside, .touchUpOutside])
+            button.addAction(UIAction { [weak self] _ in self?.pendingS = nil }, for: .touchCancel)
+        }
         return button
+    }
+    // Resolve s before the next thumb lands, while preserving long-press ß.
+    private var pendingS: (() -> Void)?
+    private func commitS() {
+        let tap = pendingS
+        pendingS = nil
+        tap?()
     }
     // Import a visible draft explicitly, including text entered by system dictation.
     // Never delete text outside the verified visible context.
@@ -301,41 +331,8 @@ final class KeyboardController: UIInputViewController {
         pending?.cancel()
         requestRevision = UUID()
         changingDraft = true
-        typed = visibleDraft() ?? typed
         undo = nil
         clipboardMode = false
-    }
-    private func currentEmojiSuggestion() -> EmojiSuggestions.Match? {
-        guard let before = textDocumentProxy.documentContextBeforeInput else { return nil }
-        return EmojiSuggestions.match(before: before,
-                                      after: textDocumentProxy.documentContextAfterInput ?? "",
-                                      selected: textDocumentProxy.selectedText)
-    }
-    private func updateEmojiSuggestion() {
-        guard let button = emojiSuggestionKey else { return }
-        guard !clipboardMode, let match = currentEmojiSuggestion() else {
-            button.isHidden = true
-            return
-        }
-        button.setTitle(match.emoji, for: .normal)
-        button.accessibilityLabel = "Emoji-Vorschlag " + match.emoji
-        button.isHidden = false
-    }
-    private func acceptEmojiSuggestion() {
-        guard !clipboardMode, let match = currentEmojiSuggestion(),
-              emojiSuggestionKey?.title(for: .normal) == match.emoji,
-              textDocumentProxy.documentContextBeforeInput?.hasSuffix(match.suffix) == true else {
-            updateEmojiSuggestion()
-            return
-        }
-        beginEditing()
-        guard textDocumentProxy.documentContextBeforeInput?.hasSuffix(match.suffix) == true else {
-            finishEditing()
-            return
-        }
-        for _ in match.suffix { textDocumentProxy.deleteBackward() }
-        textDocumentProxy.insertText(match.replacement)
-        finishEditing()
     }
     private func finishEditing() {
         changingDraft = false
@@ -344,7 +341,12 @@ final class KeyboardController: UIInputViewController {
     }
     private func insert(_ value: String) {
         beginEditing()
-        if value == " " && cursorAtEnd { if correction { correctLastWord() }; learnLastWord() }
+        if value == " ", cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty,
+           let before = textDocumentProxy.documentContextBeforeInput {
+            typed = before
+            if correction { correctLastWord() }
+            learnLastWord()
+        }
         textDocumentProxy.insertText(value)
         finishEditing()
     }
@@ -372,6 +374,7 @@ final class KeyboardController: UIInputViewController {
         deleteTimer = nil
     }
     override func viewWillDisappear(_ animated: Bool) {
+        pendingS = nil
         stopDeleting()
         super.viewWillDisappear(animated)
     }
@@ -382,10 +385,10 @@ final class KeyboardController: UIInputViewController {
     }
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        guard !changingDraft else { return }
         ensureDocument()
         syncCase()
-        if !changingDraft { updateEmojiSuggestion() }
-        guard draftActive, !changingDraft, !clipboardMode else { return }
+        guard draftActive, !clipboardMode else { return }
         guard visibleDraft() != typed else { return }
         undo = nil
         refresh()
@@ -395,7 +398,6 @@ final class KeyboardController: UIInputViewController {
         requestRevision = UUID()
         translated = nil
         ensureDocument()
-        updateEmojiSuggestion()
         guard draftActive else { preview.text = "Auf Englisch …"; return }
         guard let current = visibleDraft() else {
             preview.text = "Textauswahl aufheben"; return
@@ -544,7 +546,7 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func learnLastWord() {
-        guard learning, let word = typed.split(separator: " ").last.map(String.init), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
+        guard learning, let word = TypingWord.last(in: typed), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
         let normalized = word.lowercased()
         if learned.count < 2000 || learned[normalized] != nil {
             learned[normalized, default: 0] += 1
@@ -552,10 +554,8 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func correctLastWord() {
-        guard dictionaryTask == nil, let word = typed.split(separator: " ").last.map(String.init),
+        guard let word = TypingWord.last(in: typed),
               word.count > 2, word.allSatisfy({ $0.isLetter }),
-              EmojiSuggestions.match(before: word) == nil,
-              lastCorrection?.original.caseInsensitiveCompare(word) != .orderedSame,
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
         let range = NSRange(location: 0, length: (word as NSString).length)
@@ -567,31 +567,13 @@ final class KeyboardController: UIInputViewController {
            checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return }
         guard let primary = available.first(where: { $0 == primaryPrefix || $0.hasPrefix(primaryPrefix + "_") || $0.hasPrefix(primaryPrefix + "-") }) else { return }
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
-        guard miss.location != NSNotFound, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
+        guard miss == range, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
         guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }),
-              isCloseCorrection(word, guess) else { return }
+              TypingWord.isCloseCorrection(word, guess) else { return }
         for _ in word { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(guess)
         typed = String(typed.dropLast(word.count)) + guess
         lastCorrection = (word, guess)
-    }
-    private func isCloseCorrection(_ original: String, _ candidate: String) -> Bool {
-        let a = Array(original.lowercased()), b = Array(candidate.lowercased())
-        guard abs(a.count - b.count) <= 1 else { return false }
-        if a.count == b.count {
-            let mismatch = a.indices.filter { a[$0] != b[$0] }
-            if mismatch.count <= 1 { return true }
-            return mismatch.count == 2 && mismatch[1] == mismatch[0] + 1 &&
-                a[mismatch[0]] == b[mismatch[1]] && a[mismatch[1]] == b[mismatch[0]]
-        }
-        let short = a.count < b.count ? a : b
-        let long = a.count < b.count ? b : a
-        for index in long.indices {
-            var copy = long
-            copy.remove(at: index)
-            if copy == short { return true }
-        }
-        return false
     }
     private func menu() {
         if !menuRow.isHidden { menuRow.isHidden = true; menuTitle.isHidden = true; return }
@@ -616,7 +598,6 @@ final class KeyboardController: UIInputViewController {
                     self.preview.text = "Zugangscode: Einstellungen → Verbinden"; return
                 }
                 self.clipboardMode = true
-                self.updateEmojiSuggestion()
                 self.request(text, clipboard: true)
             } else {
                 self.options(["Verbinden", "Diktat", "Live", "➡"]) { [weak self] value in
