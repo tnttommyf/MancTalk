@@ -11,6 +11,37 @@ private final class MatteKey: UIButton {
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
     var typingHitPadding: CGFloat = 0
     private var accentGradient: CAGradientLayer?
+    // Ordinary typing keys accept every finger-down, rather than UIButton's
+    // single tracked touch. A second thumb never has to wait for the first.
+    var quickTap: (() -> Void)? {
+        didSet { isMultipleTouchEnabled = quickTap != nil }
+    }
+    private var activeTouches = Set<UITouch>()
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let quickTap else { super.touchesBegan(touches, with: event); return }
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            if activeTouches.insert(touch).inserted { quickTap() }
+        }
+        isHighlighted = !activeTouches.isEmpty
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if quickTap == nil { super.touchesMoved(touches, with: event) }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard quickTap != nil else { super.touchesEnded(touches, with: event); return }
+        activeTouches.subtract(touches)
+        isHighlighted = !activeTouches.isEmpty
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard quickTap != nil else { super.touchesCancelled(touches, with: event); return }
+        activeTouches.subtract(touches)
+        isHighlighted = !activeTouches.isEmpty
+    }
+    override func accessibilityActivate() -> Bool {
+        guard let quickTap else { return super.accessibilityActivate() }
+        quickTap()
+        return true
+    }
 
     func setAccent(_ color: UIColor, foreground: UIColor, gradient colors: [UIColor]? = nil) {
         restingColor = color
@@ -152,6 +183,7 @@ final class KeyboardController: UIInputViewController {
     }
     private var swipeEnabled = UserDefaults.standard.object(forKey: "swipeEnabled") as? Bool ?? false
     private var uppercase = false
+    private var displayedUppercase = false
     private enum KeyPage: Equatable {
         case letters, numbers, symbols
 
@@ -229,6 +261,7 @@ final class KeyboardController: UIInputViewController {
     private let checker = UITextChecker()
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var lastCorrection: (original: String, corrected: String)?
+    private var rejectedCorrections = Set(UserDefaults.standard.stringArray(forKey: "rejectedCorrections") ?? [])
     private var customWords: [String] {
         UserDefaults.standard.stringArray(forKey: "syncedProtectedWords") ?? UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? []
     }
@@ -262,6 +295,7 @@ final class KeyboardController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         fetchDictionary(force: true)
+        syncCase()
         updateEmojiSuggestion()
     }
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","borh","Mr","Mrs","Mrs Boobs"]
@@ -405,10 +439,12 @@ final class KeyboardController: UIInputViewController {
     }
     private var activeUppercase: Bool { uppercase != isCapitalStart() }
     private func syncCase() {
+        renderCase(keyPage == .letters && activeUppercase)
+    }
+    private func renderCase(_ showUppercase: Bool) {
         let characters = keyPage.characters
         let lettersVisible = keyPage == .letters
-        // Reading document context crosses into the host app. Do it once, not for each key.
-        let showUppercase = lettersVisible && activeUppercase
+        displayedUppercase = showUppercase
         for (index, entry) in letterKeys.enumerated() {
             let (button, letter) = entry
             let title = lettersVisible ? (showUppercase ? letter.uppercased() : letter) : characters[index]
@@ -434,9 +470,9 @@ final class KeyboardController: UIInputViewController {
         let button = key(letter, typing: true) { [weak self] in
             guard let self else { return }
             if self.keyPage == .letters {
-                let value = self.activeUppercase ? letter.uppercased() : letter
+                let value = self.displayedUppercase ? letter.uppercased() : letter
                 self.uppercase = false
-                self.insert(value)
+                self.insert(value, fastLetter: true)
             } else {
                 self.insert(self.keyPage.characters[index])
             }
@@ -455,7 +491,7 @@ final class KeyboardController: UIInputViewController {
         guard keyPage == .letters, recognizer.state == .began, deferredKey === recognizer.view else { return }
         discardTap()
         uppercase = false
-        insert("ß")
+        insert("ß", fastLetter: true)
     }
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
@@ -482,6 +518,13 @@ final class KeyboardController: UIInputViewController {
         minimum.priority = .defaultHigh
         minimum.isActive = true
         let immediate = typing || ["⇧", "⌫", "DE EN", "↵"].contains(title)
+        if typing && title != "s" {
+            button.quickTap = { [weak self] in
+                self?.commitTap()
+                action()
+            }
+            return button
+        }
         button.addAction(UIAction { [weak self, weak button] _ in
             guard let self, let button else { return }
             self.commitTap()
@@ -634,22 +677,29 @@ final class KeyboardController: UIInputViewController {
         textDocumentProxy.insertText(match.replacement)
         finishEditing()
     }
-    private func finishEditing() {
+    private func finishEditing(fastLetter: Bool = false) {
         changingDraft = false
         translated = nil
-        syncCase()
+        if fastLetter {
+            // After a letter the next key is lowercase; no synchronous proxy
+            // reads or 29-key relayouts on the ordinary fast path.
+            if displayedUppercase { renderCase(false) }
+        } else {
+            syncCase()
+        }
         scheduleRefresh()
     }
     private var refreshTask: Task<Void, Never>?
     private func scheduleRefresh() {
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 65_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
+            self?.syncCase()
             self?.fetchDictionary()
             self?.refresh()
         }
     }
-    private func insert(_ value: String) {
+    private func insert(_ value: String, fastLetter: Bool = false) {
         // Only space-driven correction/learning requires the draft before insertion.
         beginEditing(captureCurrentDraft: value == " ")
         if value == " ", cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty {
@@ -657,7 +707,7 @@ final class KeyboardController: UIInputViewController {
             learnLastWord()
         }
         textDocumentProxy.insertText(value)
-        finishEditing()
+        finishEditing(fastLetter: fastLetter)
     }
     @objc private func holdDelete(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
@@ -696,9 +746,9 @@ final class KeyboardController: UIInputViewController {
         super.textDidChange(textInput)
         // Our own editing path already synchronizes case and refreshes once after insertion.
         guard !changingDraft else { return }
+        if refreshTask != nil { return }
         ensureDocument()
         syncCase()
-        if refreshTask != nil { return }
         guard draftActive, !clipboardMode, visibleDraft() != typed else {
             updateEmojiSuggestion()
             return
@@ -860,7 +910,13 @@ final class KeyboardController: UIInputViewController {
     private func learnLastWord() {
         guard learning, let word = InputWord.suffix(typed), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
         let normalized = word.lowercased()
-        if learned.count < 2000 || learned[normalized] != nil {
+        // Never train the dictionary on uncorrected misspellings.
+        let range = NSRange(word.startIndex..., in: word)
+        guard (protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) ||
+            UITextChecker.availableLanguages.filter({ $0.hasPrefix("de") || $0.hasPrefix("en") }).contains(where: {
+                checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: $0).location == NSNotFound
+            }) else { return }
+        if (learned[normalized] ?? 0) < 2, learned.count < 2000 || learned[normalized] != nil {
             learned[normalized, default: 0] += 1
             UserDefaults.standard.set(learned, forKey: "learnedWords")
         }
@@ -880,9 +936,10 @@ final class KeyboardController: UIInputViewController {
            checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return }
         guard let primary = available.first(where: { $0 == primaryPrefix || $0.hasPrefix(primaryPrefix + "_") || $0.hasPrefix(primaryPrefix + "-") }) else { return }
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
-        guard miss == range, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
-        guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }),
-              InputWord.isCloseCorrection(word, guess) else { return }
+        guard miss.location != NSNotFound, !rejectedCorrections.contains(word.lowercased()) else { return }
+        let guesses = miss == range ? checker.guesses(forWordRange: range, in: word, language: primary) ?? [] : []
+        guard let guess = InputWord.bestCorrection(word, guesses: guesses, german: primaryPrefix == "de"),
+              textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
         for _ in word { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(guess)
         typed = String(typed.dropLast(word.count)) + guess
@@ -935,13 +992,13 @@ final class KeyboardController: UIInputViewController {
             guard let self else { return }
                     if value.hasPrefix("Swipe ") { self.swipeEnabled.toggle(); UserDefaults.standard.set(self.swipeEnabled, forKey: "swipeEnabled"); self.spaceSwipe?.isEnabled = self.swipeEnabled } else if value == "Großschrift" { self.capitalization.toggle(); UserDefaults.standard.set(self.capitalization, forKey: "capitalization") } else if value == "Lernen" { self.learning.toggle(); UserDefaults.standard.set(self.learning, forKey: "learning") } else if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
                         guard let self else { return }
-                        if option == "Lernen löschen" { self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
+                        if option == "Lernen löschen" { self.learned.removeAll(); self.rejectedCorrections.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords"); UserDefaults.standard.removeObject(forKey: "rejectedCorrections") }
                         else if let last = self.lastCorrection, self.typed.hasSuffix(last.corrected + " "), self.textDocumentProxy.documentContextBeforeInput?.hasSuffix(last.corrected + " ") == true {
                             for _ in last.corrected + " " { self.textDocumentProxy.deleteBackward() }
                             self.textDocumentProxy.insertText(last.original + " ")
                             self.typed = String(self.typed.dropLast(last.corrected.count + 1)) + last.original + " "
-                            self.learned[last.original.lowercased()] = 2
-                            UserDefaults.standard.set(self.learned, forKey: "learnedWords")
+                            self.rejectedCorrections.insert(last.original.lowercased())
+                            UserDefaults.standard.set(Array(self.rejectedCorrections), forKey: "rejectedCorrections")
                             self.lastCorrection = nil
                             self.refresh()
                         }
