@@ -1,6 +1,71 @@
 import Foundation
 
+enum TypingPage {
+    case letters, numbers, symbols
+    var switched: Self { self == .letters ? .numbers : .letters }
+
+    var characters: [String] {
+        switch self {
+        case .letters: return []
+        case .numbers:
+            return ["1","2","3","4","5","6","7","8","9","0","+",
+                    "-","×","÷","=","%","€","$","£","¥","°","#",
+                    ".",",",":","/","(",")","*"]
+        case .symbols:
+            return [".",",","!","?",":",";","'","\"","„","“","”",
+                    "@","#","&","_","-","/","\\","(",")","[","]",
+                    "{","}","<",">","|","~","…"]
+        }
+    }
+}
+
 enum TypingWord {
+    static func isBoundary(_ value: String) -> Bool {
+        [" ", "\n", ",", "!", "?", ":", ";", "."].contains(value)
+    }
+
+    static func bestCorrection(_ original: String, _ guesses: [String]) -> String? {
+        let options = guesses.prefix(5).filter { candidate in
+            candidate != original && candidate.count > 1 && candidate.allSatisfy { $0.isLetter }
+        }
+        // Prefer a close spelling to an unrelated first result.
+        if let match = options.first(where: { isCloseCorrection(original, $0) }) { return match }
+        if let first = guesses.first, options.contains(first), neighboringTypos(original, first) {
+            return first
+        }
+        guard original.count >= 6, let first = guesses.first, options.contains(first),
+              first.prefix(2).lowercased() == original.prefix(2).lowercased(),
+              first.suffix(1).lowercased() == original.suffix(1).lowercased(),
+              distance(original, first) <= 2 else { return nil }
+        return first
+    }
+
+    private static let rows = ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"].map { Array($0) }
+    static func neighboringTypos(_ original: String, _ candidate: String) -> Bool {
+        let a = original.lowercased(), b = candidate.lowercased()
+        guard a.count >= 5, a.count == b.count, a.first == b.first, a.last == b.last else { return false }
+        let differences = zip(a, b).filter { $0.0 != $0.1 }
+        return differences.count == 2 && differences.allSatisfy { left, right in
+            rows.contains { row in
+                guard let x = row.firstIndex(of: left), let y = row.firstIndex(of: right) else { return false }
+                return abs(x - y) == 1
+            }
+        }
+    }
+
+    private static func distance(_ lhs: String, _ rhs: String) -> Int {
+        let a = Array(lhs.lowercased()), b = Array(rhs.lowercased())
+        var previous = Array(0...b.count)
+        for i in a.indices {
+            var row = [i + 1]
+            for j in b.indices {
+                row.append(min(row[j] + 1, previous[j + 1] + 1, previous[j] + (a[i] == b[j] ? 0 : 1)))
+            }
+            previous = row
+        }
+        return previous[b.count]
+    }
+
     static func last(in text: String) -> String? {
         let reversed = text.reversed().prefix(41).prefix { !$0.isWhitespace }
         guard !reversed.isEmpty, reversed.count <= 40, reversed.allSatisfy({ $0.isLetter }) else { return nil }

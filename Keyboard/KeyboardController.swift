@@ -4,13 +4,13 @@ import NaturalLanguage
 // Include the gaps in touch targets without changing key frames.
 private final class TypingRow: UIStackView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -spacing / 2, dy: -4).contains(point)
+        bounds.insetBy(dx: -spacing / 2, dy: -5).contains(point)
     }
 }
 private final class MatteKey: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard let row = superview as? TypingRow else { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -row.spacing / 2, dy: -4).contains(point)
+        return bounds.insetBy(dx: -row.spacing / 2, dy: -5).contains(point)
     }
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
     override var isHighlighted: Bool {
@@ -34,6 +34,18 @@ final class KeyboardController: UIInputViewController {
         case easter = "🐣"
         case summer = "☀️"
         case autumn = "🍂"
+        case heart = "❤️"
+        case star = "⭐"
+        case moon = "🌙"
+        case rainbow = "🌈"
+        case butterfly = "🦋"
+        case ladybug = "🐞"
+        case cat = "🐱"
+        case dog = "🐶"
+        case fox = "🦊"
+        case panda = "🐼"
+        case crown = "👑"
+        case tree = "🎄"
 
         var accessibilityName: String {
             switch self {
@@ -45,6 +57,18 @@ final class KeyboardController: UIInputViewController {
             case .easter: return "Osterküken"
             case .summer: return "Sonne"
             case .autumn: return "Herbstlaub"
+            case .heart: return "Herz"
+            case .star: return "Stern"
+            case .moon: return "Mond"
+            case .rainbow: return "Regenbogen"
+            case .butterfly: return "Schmetterling"
+            case .ladybug: return "Marienkäfer"
+            case .cat: return "Katze"
+            case .dog: return "Hund"
+            case .fox: return "Fuchs"
+            case .panda: return "Panda"
+            case .crown: return "Krone"
+            case .tree: return "Weihnachtsbaum"
             }
         }
     }
@@ -57,16 +81,26 @@ final class KeyboardController: UIInputViewController {
         menuEmojiKey?.accessibilityLabel = "MancTalk-Menü, " + menuEmoji.accessibilityName
     }
 
-    private func menuEmojiPicker() {
-        let emojis = MenuEmoji.allCases
-        options(emojis.map { $0.rawValue }) { [weak self] value in
-            guard let self, let emoji = MenuEmoji(rawValue: value) else { return }
+    private func menuEmojiPicker(page: Int? = nil) {
+        let all = MenuEmoji.allCases
+        let size = 5
+        let count = (all.count + size - 1) / size
+        let current = page ?? ((all.firstIndex(of: menuEmoji) ?? 0) / size)
+        let emojis = Array(all.dropFirst(current * size).prefix(size))
+        options(emojis.map { $0.rawValue } + ["➡"]) { [weak self] value in
+            guard let self else { return }
+            if value == "➡" {
+                self.menuEmojiPicker(page: (current + 1) % count)
+                return
+            }
+            guard let emoji = MenuEmoji(rawValue: value) else { return }
             self.menuEmoji = emoji
             UserDefaults.standard.set(emoji.rawValue, forKey: "menuButtonEmoji")
             self.applyMenuEmoji()
             self.menuRow.isHidden = true
             self.menuTitle.isHidden = true
         }
+        menuRow.arrangedSubviews.last?.accessibilityLabel = "Nächste Emoji-Seite"
         for (index, view) in menuRow.arrangedSubviews.enumerated() {
             guard let button = view as? UIButton, index < emojis.count else { continue }
             let emoji = emojis[index]
@@ -80,6 +114,9 @@ final class KeyboardController: UIInputViewController {
         }
     }
 
+    private var page = TypingPage.letters
+    private weak var pageKey: UIButton?
+    private var displayedUppercase: Bool?
     private var uppercase = false
     private var letterKeys: [(UIButton, String)] = []
     private var shiftKey: UIButton?
@@ -153,6 +190,7 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        syncCase()
         fetchDictionary(force: true)
     }
     private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","borh","Mr","Mrs","Mrs Boobs"]
@@ -172,9 +210,9 @@ final class KeyboardController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         restoreConnection()
-        view.backgroundColor = UIColor(red: 0.075, green: 0.08, blue: 0.095, alpha: 1)
+        view.backgroundColor = UIColor(white: 0.118, alpha: 1)
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
@@ -209,19 +247,24 @@ final class KeyboardController: UIInputViewController {
         menuTitle.isHidden = true
         stack.addArrangedSubview(menuTitle)
         stack.addArrangedSubview(menuRow)
+        stack.setCustomSpacing(8, after: header)
         for letters in ["qwertzuiopü", "asdfghjklöä"] {
             let row = TypingRow()
             row.distribution = .fillEqually
-            row.spacing = 5
+            row.spacing = 5.5
             for letter in letters { row.addArrangedSubview(letterKey(String(letter))) }
             typingRows.append(row)
             stack.addArrangedSubview(row)
         }
         let third = TypingRow()
-        third.spacing = 5
+        third.spacing = 5.5
         let shift = key("⇧", typing: true) { [weak self] in self?.toggleShift() }
         shiftKey = shift
         third.addArrangedSubview(shift)
+        let leftGap = UIView(), rightGap = UIView()
+        leftGap.isUserInteractionEnabled = false
+        rightGap.isUserInteractionEnabled = false
+        third.addArrangedSubview(leftGap)
         let middle = "yxcvbnm".map { letterKey(String($0)) }
         for item in middle { third.addArrangedSubview(item) }
         let back = key("⌫", typing: true) { [weak self] in self?.erase() }
@@ -229,35 +272,58 @@ final class KeyboardController: UIInputViewController {
         holdDelete.minimumPressDuration = 0.32
         holdDelete.cancelsTouchesInView = true
         back.addGestureRecognizer(holdDelete)
+        third.addArrangedSubview(rightGap)
         third.addArrangedSubview(back)
+        setIcon("delete.left", on: back, label: "Löschen")
         if let first = middle.first {
+            // Local constraints keep all 11 column units inside this row.
+            for gap in [leftGap, rightGap] {
+                gap.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 0.5).isActive = true
+            }
             for item in middle.dropFirst() { item.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
             shift.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 1.5).isActive = true
             back.widthAnchor.constraint(equalTo: shift.widthAnchor).isActive = true
         }
         typingRows.append(third)
         stack.addArrangedSubview(third)
-        let nums = key("123") { [weak self] in self?.symbols() }
+        let nums = key("123", typing: true) { [weak self] in self?.switchPage() }
+        pageKey = nums
         let emoji = key("😊") { [weak self] in self?.emojiMenu() }
         let space = key("DE EN", typing: true) { [weak self] in self?.insert(" ") }
         let enter = key("↵", typing: true) { [weak self] in self?.insert("\n") }
-        nums.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+        nums.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        nums.titleLabel?.adjustsFontSizeToFitWidth = true
         emoji.titleLabel?.font = .systemFont(ofSize: 19)
-        space.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        space.titleLabel?.font = .systemFont(ofSize: 11, weight: .regular, width: .condensed)
+        space.contentHorizontalAlignment = .right
+        space.contentVerticalAlignment = .bottom
+        space.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 3, right: 5)
+        space.setTitleColor(UIColor.white.withAlphaComponent(0.35), for: .normal)
+        space.accessibilityLabel = "Leerzeichen"
+        setIcon("face.smiling.inverse", on: emoji, label: "Emoji")
+        setIcon("return", on: enter, label: "Zeilenumbruch")
         enter.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
         let bottom = TypingRow(arrangedSubviews: [nums, emoji, space, enter])
         bottom.distribution = .fill
         bottom.spacing = 6
-        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.105).isActive = true
+        nums.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.113).isActive = true
         emoji.widthAnchor.constraint(equalTo: nums.widthAnchor).isActive = true
-        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.22).isActive = true
+        enter.widthAnchor.constraint(equalTo: bottom.widthAnchor, multiplier: 0.24).isActive = true
         space.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        bottom.heightAnchor.constraint(equalToConstant: 43).isActive = true
+        typingRows.append(bottom)
         stack.addArrangedSubview(bottom)
         if let first = typingRows.first {
             for row in typingRows.dropFirst() { row.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true }
         }
         syncCase()
+    }
+    private func setIcon(_ name: String, on button: UIButton, label: String) {
+        let config = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        button.accessibilityLabel = label
+        guard let image = UIImage(systemName: name, withConfiguration: config) else { return }
+        button.setTitle(nil, for: .normal)
+        button.tintColor = .white
+        button.setImage(image, for: .normal)
     }
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
@@ -272,24 +338,56 @@ final class KeyboardController: UIInputViewController {
         return capitalization && (trimmed.isEmpty || before.hasSuffix("\n") || (before.last?.isWhitespace == true && [".", "!", "?"].contains(String(trimmed.last ?? " "))))
     }
     private var activeUppercase: Bool { uppercase != isCapitalStart() }
-    private func syncCase() {
-        let upper = activeUppercase
-        for (button, letter) in letterKeys {
-            let title = upper ? letter.uppercased() : letter
-            if button.title(for: .normal) != title { button.setTitle(title, for: .normal) }
+    private func syncCase(upperOverride: Bool? = nil) {
+        let upper = page == .letters && (upperOverride ?? activeUppercase)
+        guard displayedUppercase != upper else { return }
+        displayedUppercase = upper
+        let characters = page.characters
+        for (index, pair) in letterKeys.enumerated() {
+            let (button, letter) = pair
+            let title = characters.indices.contains(index) ? characters[index] : (upper ? letter.uppercased() : letter)
+            button.setTitle(title, for: .normal)
         }
-        shiftKey?.setTitle(upper ? "⬆" : "⇧", for: .normal)
+        let shift = page == .letters ? (upper ? "⬆" : "⇧") : (page == .numbers ? "#+=" : "123")
+        if let button = shiftKey {
+            button.setImage(nil, for: .normal)
+            button.setTitle(shift, for: .normal)
+            if page == .letters {
+                setIcon(upper ? "shift.fill" : "shift", on: button, label: upper ? "Großschreibung aktiv" : "Umschalten")
+            } else {
+                button.accessibilityLabel = shift
+            }
+        }
+        shiftKey?.titleLabel?.font = .systemFont(ofSize: page == .letters ? 20 : 15, weight: .medium)
         shiftKey?.setTitleColor(upper ? UIColor(red: 1, green: 0.73, blue: 0.32, alpha: 1) : .white, for: .normal)
+        pageKey?.setTitle(page == .letters ? "123" : "ABC", for: .normal)
     }
-    private func toggleShift() { uppercase.toggle(); syncCase() }
+    private func switchPage() {
+        page = page.switched
+        displayedUppercase = nil
+        syncCase()
+    }
+    private func toggleShift() {
+        if page == .letters { uppercase.toggle() }
+        else { page = page == .numbers ? .symbols : .numbers }
+        displayedUppercase = nil
+        syncCase()
+    }
     private func letterKey(_ letter: String) -> UIButton {
+        let index = letterKeys.count
         let button = key(letter, typing: true) { [weak self] in
             guard let self else { return }
-            let value = self.activeUppercase ? letter.uppercased() : letter
+            if self.page != .letters {
+                let characters = self.page.characters
+                if characters.indices.contains(index) { self.insert(characters[index]) }
+                return
+            }
+            let value = self.displayedUppercase == true ? letter.uppercased() : letter
             self.uppercase = false
             self.insert(value)
         }
-        button.titleLabel?.font = .systemFont(ofSize: 24, weight: .regular)
+        button.titleLabel?.font = .systemFont(ofSize: 21, weight: .regular)
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
         letterKeys.append((button, letter))
         if letter == "s" {
             let hold = UILongPressGestureRecognizer(target: self, action: #selector(longS(_:)))
@@ -315,10 +413,12 @@ final class KeyboardController: UIInputViewController {
         button.restingColor = orange ? UIColor(red: 1, green: 0.65, blue: 0.21, alpha: 1)
             : modifier ? UIColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1)
             : UIColor(red: 0.20, green: 0.21, blue: 0.23, alpha: 1)
+        let keyboardKey = typing || title == "😊"
+        if keyboardKey { button.restingColor = UIColor(white: 0.26, alpha: 1) }
         button.backgroundColor = button.restingColor
-        button.layer.cornerRadius = 7
+        button.layer.cornerRadius = keyboardKey ? 8 : 7
         button.layer.cornerCurve = .continuous
-        button.layer.borderWidth = orange ? 0 : 0.7
+        button.layer.borderWidth = orange || keyboardKey ? 0 : 0.7
         button.layer.borderColor = UIColor(white: 1, alpha: 0.08).cgColor
         button.titleLabel?.font = .systemFont(ofSize: 20, weight: .medium)
         let minimum = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 39)
@@ -328,7 +428,7 @@ final class KeyboardController: UIInputViewController {
         button.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.commitS()
-            if typing && title == "s" { self.pendingS = action }
+            if typing && title == "s" && self.page == .letters { self.pendingS = action }
             else if typing { action() }
         }, for: .touchDown)
         if !typing {
@@ -381,7 +481,6 @@ final class KeyboardController: UIInputViewController {
         refresh()
     }
     private func beginEditing() {
-        fetchDictionary()
         ensureDocument()
         draftActive = true
         pending?.cancel()
@@ -390,21 +489,30 @@ final class KeyboardController: UIInputViewController {
         undo = nil
         clipboardMode = false
     }
-    private func finishEditing() {
+    private var previewTask: Task<Void, Never>?
+    private func finishEditing(letter: Bool = false) {
         changingDraft = false
-        syncCase()
-        refresh()
+        translated = nil
+        syncCase(upperOverride: letter ? false : nil)
+        // Keep host reads and translation setup out of bursts of key events.
+        previewTask?.cancel()
+        previewTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 80_000_000) } catch { return }
+            guard let self, !self.clipboardMode else { return }
+            self.syncCase()
+            self.fetchDictionary()
+            self.refresh()
+        }
     }
     private func insert(_ value: String) {
         beginEditing()
-        if value == " ", cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty,
+        if (correction || learning), TypingWord.isBoundary(value), cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty,
            let before = textDocumentProxy.documentContextBeforeInput {
             typed = before
-            if correction { correctLastWord() }
-            learnLastWord()
+            if !correction || correctLastWord() { learnLastWord() }
         }
         textDocumentProxy.insertText(value)
-        finishEditing()
+        finishEditing(letter: value.first?.isLetter == true)
     }
     @objc private func holdDelete(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
@@ -431,6 +539,8 @@ final class KeyboardController: UIInputViewController {
     }
     override func viewWillDisappear(_ animated: Bool) {
         pendingS = nil
+        previewTask?.cancel()
+        previewTask = nil
         stopDeleting()
         super.viewWillDisappear(animated)
     }
@@ -442,6 +552,11 @@ final class KeyboardController: UIInputViewController {
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         guard !changingDraft else { return }
+        if previewTask != nil {
+            if draftDocument == textDocumentProxy.documentIdentifier { return }
+            previewTask?.cancel()
+            previewTask = nil
+        }
         ensureDocument()
         syncCase()
         guard draftActive, !clipboardMode else { return }
@@ -450,6 +565,8 @@ final class KeyboardController: UIInputViewController {
         refresh()
     }
     private func refresh() {
+        previewTask?.cancel()
+        previewTask = nil
         pending?.cancel()
         requestRevision = UUID()
         translated = nil
@@ -582,16 +699,6 @@ final class KeyboardController: UIInputViewController {
             menuRow.addArrangedSubview(button)
         }
     }
-    private func symbols() {
-        options(["1","2","3","4","5","6","7","8","9","0","➡"]) { [weak self] value in
-            if value == "➡" {
-                self?.options(["!","?",",",".","@","#","€","&","-","'","✕"]) { [weak self] symbol in
-                    if symbol == "✕" { self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true }
-                    else { self?.insert(symbol) }
-                }
-            } else { self?.insert(value) }
-        }
-    }
     private func emojiMenu() {
         options(["😂","❤️","😘","🥰","👍","🐝","😊","➡"]) { [weak self] value in
             if value == "➡" {
@@ -609,27 +716,36 @@ final class KeyboardController: UIInputViewController {
             UserDefaults.standard.set(learned, forKey: "learnedWords")
         }
     }
-    private func correctLastWord() {
-        guard let word = TypingWord.last(in: typed),
-              word.count > 2, word.allSatisfy({ $0.isLetter }),
+    // Do not teach the dictionary an unresolved misspelling.
+    private func correctLastWord() -> Bool {
+        guard let word = TypingWord.last(in: typed), word.count > 2,
               !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
-              textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true else { return }
-        let range = NSRange(location: 0, length: (word as NSString).length)
-        let otherPrefix = target == "en" ? "en" : "de"
-        let primaryPrefix = target == "en" ? "de" : "en"
+              (learned[word.lowercased()] ?? 0) < 2 else { return false }
+        let range = NSRange(word.startIndex..., in: word)
         let available = UITextChecker.availableLanguages
-        // Do not autocorrect a valid English word while composing German, or vice versa.
-        if let other = available.first(where: { $0 == otherPrefix || $0.hasPrefix(otherPrefix + "_") || $0.hasPrefix(otherPrefix + "-") }),
-           checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return }
-        guard let primary = available.first(where: { $0 == primaryPrefix || $0.hasPrefix(primaryPrefix + "_") || $0.hasPrefix(primaryPrefix + "-") }) else { return }
+        func language(_ code: String) -> String? {
+            available.first { $0 == code || $0.hasPrefix(code + "_") || $0.hasPrefix(code + "-") }
+        }
+        guard let primary = language(target == "en" ? "de" : "en") else { return false }
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
-        guard miss == range, let guess = checker.guesses(forWordRange: miss, in: word, language: primary)?.first, guess != word else { return }
-        guard (learned[word.lowercased()] ?? 0) < 2, guess.count > 1, guess.allSatisfy({ $0.isLetter }),
-              TypingWord.isCloseCorrection(word, guess) else { return }
-        for _ in word { textDocumentProxy.deleteBackward() }
-        textDocumentProxy.insertText(guess)
+        if miss.location == NSNotFound { return true }
+        guard miss == range else { return false }
+        if let other = language(target == "en" ? "en" : "de"),
+           checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return true }
+        let candidates = checker.guesses(forWordRange: range, in: word, language: primary) ?? []
+        let common = ["nicht", "jetzt", "schon", "heute", "immer", "wieder", "machen", "schreiben", "schnell", "einfach"]
+        let fallback = common.first { TypingWord.neighboringTypos(word, $0) }
+        let local = word.first?.isUppercase == true ? fallback?.capitalized : fallback
+        guard let guess = TypingWord.bestCorrection(word, candidates) ?? local,
+              textDocumentProxy.documentContextBeforeInput == typed,
+              cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty else { return false }
+        let shared = zip(word, guess).prefix { $0.0 == $0.1 }.count
+        for _ in word.dropFirst(shared) { textDocumentProxy.deleteBackward() }
+        let suffix = String(guess.dropFirst(shared))
+        if !suffix.isEmpty { textDocumentProxy.insertText(suffix) }
         typed = String(typed.dropLast(word.count)) + guess
         lastCorrection = (word, guess)
+        return true
     }
     private func menu() {
         if !menuRow.isHidden { menuRow.isHidden = true; menuTitle.isHidden = true; return }
@@ -653,6 +769,8 @@ final class KeyboardController: UIInputViewController {
                 if let data = text.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String], obj["type"] == "MancTalkConnectionV1" {
                     self.preview.text = "Zugangscode: Einstellungen → Verbinden"; return
                 }
+                self.previewTask?.cancel()
+                self.previewTask = nil
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {

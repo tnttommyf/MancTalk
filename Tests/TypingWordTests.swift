@@ -1,6 +1,23 @@
 @main
 struct TypingWordTests {
     static func main() {
+        precondition(TypingPage.letters.switched == .numbers)
+        precondition(TypingPage.numbers.switched == .letters)
+        precondition(TypingPage.symbols.switched == .letters)
+        for page in [TypingPage.numbers, .symbols] {
+            precondition(page.characters.count == 29)
+        }
+        precondition(TypingPage.numbers.characters.prefix(10).joined() == "1234567890")
+        precondition(TypingWord.isBoundary(" ") && TypingWord.isBoundary("!"))
+        precondition(!TypingWord.isBoundary("@"))
+        precondition(TypingWord.bestCorrection("nocjt", ["nicht"]) == "nicht")
+        precondition(!TypingWord.neighboringTypos("naxht", "nicht"))
+        precondition(TypingWord.bestCorrection("nciht", ["Norden", "nicht"]) == "nicht")
+        precondition(TypingWord.bestCorrection("nciht", ["nicht"]) == "nicht")
+        precondition(TypingWord.bestCorrection("schnebll", ["schnell"]) == "schnell")
+        precondition(TypingWord.bestCorrection("schrebn", ["schreiben"]) == "schreiben")
+        precondition(TypingWord.bestCorrection("abc", ["Haus"]) == nil)
+        precondition(TypingWord.bestCorrection("kit", ["mit dir"]) == nil)
         precondition(TypingWord.last(in: "Hallo\nGrüße") == "Grüße")
         precondition(TypingWord.last(in: "Eins\tzwei") == "zwei")
         precondition(TypingWord.last(in: "Hallo ") == nil)
