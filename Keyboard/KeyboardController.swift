@@ -363,14 +363,15 @@ final class KeyboardController: UIInputViewController {
         back.setImage(UIImage(systemName: "delete.left"), for: .normal)
         back.accessibilityLabel = "Löschen"
         shift.accessibilityLabel = "Umschalten"
+        // Attach both rows before activating constraints between their keys.
+        typingRows.append(third)
+        stack.addArrangedSubview(third)
         if let first = middle.first {
             for item in middle.dropFirst() { item.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
             first.widthAnchor.constraint(equalTo: letterKeys[0].0.widthAnchor).isActive = true
             shift.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 1.5).isActive = true
             back.widthAnchor.constraint(equalTo: shift.widthAnchor).isActive = true
         }
-        typingRows.append(third)
-        stack.addArrangedSubview(third)
         let nums = key("123") { [weak self] in self?.symbols() }
         pageSwitchKey = nums
         let emoji = key("😊") { [weak self] in self?.emojiMenu() }
