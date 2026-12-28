@@ -292,7 +292,7 @@ final class KeyboardController: UIInputViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        let height = view.heightAnchor.constraint(equalToConstant: 244)
+        let height = view.heightAnchor.constraint(equalToConstant: 287)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         preferredHeight = height
@@ -387,7 +387,6 @@ final class KeyboardController: UIInputViewController {
         emoji.setTitle(nil, for: .normal)
         emoji.setImage(UIImage(systemName: "face.smiling.inverse") ?? UIImage(systemName: "face.smiling"), for: .normal)
         emoji.accessibilityLabel = "Emoji"
-        emoji.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(holdEmoji(_:))))
         enter.setTitle(nil, for: .normal)
         enter.setImage(UIImage(systemName: "return"), for: .normal)
         enter.accessibilityLabel = "Zeilenumbruch"
@@ -421,7 +420,7 @@ final class KeyboardController: UIInputViewController {
         super.viewWillLayoutSubviews()
         let compact = traitCollection.verticalSizeClass == .compact
         let menuVisible = !menuRow.isHidden
-        let desired: CGFloat = compact ? (menuVisible ? 312 : 244) : (menuVisible ? 350 : 244)
+        let desired: CGFloat = menuVisible ? (compact ? 355 : 393) : 287
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
@@ -599,17 +598,15 @@ final class KeyboardController: UIInputViewController {
                                       selected: textDocumentProxy.selectedText)
     }
     private let predictions = UIStackView()
-    private var translationBar: UIView?
     private var choices: [(prefix: String, replacement: String, document: UUID)] = []
     private var predictionContext = ""
 
     private func installToolbar(_ header: UIView) {
-        translationBar = header
-        header.isHidden = true
-        let container = UIView()
-        container.heightAnchor.constraint(equalToConstant: 39).isActive = true
-        stack.addArrangedSubview(container)
-        stack.setCustomSpacing(5, after: container)
+        stack.addArrangedSubview(header)
+        stack.setCustomSpacing(4, after: header)
+        predictions.heightAnchor.constraint(equalToConstant: 39).isActive = true
+        stack.addArrangedSubview(predictions)
+        stack.setCustomSpacing(5, after: predictions)
         predictions.distribution = .fillEqually
         for index in 0..<3 {
             let item = UIButton(type: .system)
@@ -617,7 +614,6 @@ final class KeyboardController: UIInputViewController {
             item.titleLabel?.font = .systemFont(ofSize: 15)
             item.titleLabel?.adjustsFontSizeToFitWidth = true
             item.titleLabel?.minimumScaleFactor = 0.7
-            item.accessibilityHint = "Seitlich wischen für MancTalk"
             item.addAction(UIAction { [weak self] _ in self?.choose(index) }, for: .touchUpInside)
             predictions.addArrangedSubview(item)
             if index > 0 {
@@ -633,38 +629,6 @@ final class KeyboardController: UIInputViewController {
                 ])
             }
         }
-        for bar in [predictions as UIView, header] {
-            container.addSubview(bar)
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                bar.topAnchor.constraint(equalTo: container.topAnchor),
-                bar.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-            ])
-        }
-        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
-            let swipe = UISwipeGestureRecognizer(target: self, action: #selector(toggleToolbar))
-            swipe.direction = direction
-            container.addGestureRecognizer(swipe)
-        }
-    }
-    @objc private func holdEmoji(_ gesture: UILongPressGestureRecognizer) {
-        if gesture.state == .began { toggleToolbar() }
-    }
-    @objc private func toggleToolbar() {
-        if clipboardMode {
-            pending?.cancel()
-            requestRevision = UUID()
-            clipboardMode = false
-            clipboardTranslation = nil
-            refresh()
-        }
-        predictions.isHidden.toggle()
-        translationBar?.isHidden = !predictions.isHidden
-        menuRow.isHidden = true
-        menuTitle.isHidden = true
-        updateEmojiSuggestion()
     }
     private func wordSuggestions(_ before: String) -> [String] {
         let proxy = textDocumentProxy
@@ -693,15 +657,11 @@ final class KeyboardController: UIInputViewController {
             emojiSuggestionKey?.setTitle(match.emoji, for: .normal)
             emojiSuggestionKey?.accessibilityLabel = "Emoji-Vorschlag " + match.emoji
         }
-        guard !predictions.isHidden else { return }
         let proxy = textDocumentProxy
         predictionContext = proxy.documentContextBeforeInput ?? ""
         let prefix = InputWord.suffix(predictionContext) ?? ""
         let document = proxy.documentIdentifier
         choices = wordSuggestions(predictionContext).map { (prefix, $0, document) }
-        if let match {
-            choices = Array(choices.prefix(2)) + [(prefix, match.emoji, document)]
-        }
         for (index, view) in predictions.arrangedSubviews.enumerated() {
             let value = choices.indices.contains(index) ? choices[index].replacement : nil
             (view as? UIButton)?.setTitle(value, for: .normal)
@@ -715,10 +675,6 @@ final class KeyboardController: UIInputViewController {
               cursorAtEnd, (proxy.selectedText ?? "").isEmpty,
               (proxy.documentContextBeforeInput ?? "") == predictionContext else {
             updateEmojiSuggestion()
-            return
-        }
-        if currentEmojiSuggestion()?.emoji == choice.replacement {
-            acceptEmojiSuggestion()
             return
         }
         beginEditing()
