@@ -1,6 +1,47 @@
 @main
 struct TypingWordTests {
     static func main() {
+        let joined = TypingWord.joinedWord(in: "Das ist ein wrfah", custom: [], learned: [:])
+        precondition(joined?.source == "ein wrfah" && joined?.result == "einfach")
+        precondition(TypingWord.joinedWord(in: "Ein wrfah", custom: [], learned: [:])?.result == "Einfach")
+        precondition(TypingWord.joinedWord(in: "ein fch", custom: [], learned: [:])?.result == "einfach")
+        precondition(TypingWord.joinedWord(in: "sch reiben", custom: [], learned: [:])?.result == "schreiben")
+        for sample in ["ein Fach", "ein Dach", "ein Fisch", "eine ab", "ein  wrfah", "ein\nwrfah", "ein, wrfah", "Samma wrfah"] {
+            precondition(TypingWord.joinedWord(in: sample, custom: [], learned: [:]) == nil)
+        }
+        precondition(TypingWord.joinedWord(in: "ein wrfah", custom: ["wrfah"], learned: [:]) == nil)
+        precondition(TypingWord.joinedWord(in: "ein wrfah", custom: [], learned: ["wrfah": 2]) == nil)
+        precondition(TypingWord.isFragment("Sch") && !TypingWord.isFragment("ein"))
+        precondition(TypingWord.joinedWord(in: "Sch reiben", custom: [], learned: ["reiben": 3])?.result == "Schreiben")
+        precondition(TypingWord.joinedWord(in: "sch reiben", custom: ["reiben"], learned: [:]) == nil)
+        var edit = CorrectionRevision()
+        edit.record(beforeWord: "Das ist ", corrected: "nicht")
+        edit.inserted(" ")
+        edit.willDelete(before: "Das ist nicht ")
+        edit.willDelete(before: "Das ist nicht")
+        edit.willDelete(before: "Das ist nich")
+        edit.inserted("j")
+        edit.inserted("t")
+        precondition(edit.skipCorrection(before: "Das ist nicjt"))
+        precondition(!edit.skipCorrection(before: "Das ist nicjt nciht"))
+        edit.record(beforeWord: "", corrected: "Biene")
+        edit.inserted(".")
+        precondition(!edit.skipCorrection(before: "Biene."))
+        edit.inserted(" ")
+        edit.willDelete(before: "Biene. ")
+        edit.willDelete(before: "Biene.")
+        for n in (1...5).reversed() { edit.willDelete(before: String("Biene".prefix(n))) }
+        edit.inserted("Bienchen")
+        precondition(edit.skipCorrection(before: "Bienchen"))
+        edit.record(beforeWord: "Vor ", corrected: "Wort")
+        edit.inserted(" ")
+        edit.willDelete(before: "Anderes Wort ")
+        precondition(!edit.active)
+        edit.record(beforeWord: "", corrected: "Hallo")
+        edit.inserted(" ")
+        edit.inserted("Hllo")
+        precondition(!edit.skipCorrection(before: "Hallo Hllo"))
+        precondition(TypingWord.last(in: "eine ab") == "ab")
         for word in ["Samma", "samma", "SAMMA", "borh", "Borh", "MancTalk", "Jürgen", "Lisa"] {
             precondition(TypingWord.isProtected(word, custom: []))
         }
@@ -8,11 +49,18 @@ struct TypingWordTests {
         precondition(TypingWord.isProtected("Müller", custom: ["Frau Müller"]))
         precondition(!TypingWord.isProtected("nocjt", custom: ["nicht"]))
         precondition(!TypingWord.isProtected("Sam", custom: []))
+        precondition(TypingWord.joinedWord(in: "ein wrfah", custom: [], learned: ["ein": 8])?.result == "einfach")
+        precondition(TypingPage.alternatives["0"] == ["°"])
+        precondition(TypingPage.alternatives["*"]?.contains("×") == true)
         precondition(TypingPage.letters.switched == .numbers)
         precondition(TypingPage.numbers.switched == .letters)
         precondition(TypingPage.symbols.switched == .letters)
         for page in [TypingPage.numbers, .symbols] {
             precondition(page.characters.count == 29)
+            let keys = page.characters
+            precondition(keys.prefix(11).filter { !$0.isEmpty }.count == 10)
+            precondition(keys.dropFirst(11).prefix(11).filter { !$0.isEmpty }.count == 10)
+            precondition(keys.suffix(7).filter { !$0.isEmpty } == [".", ",", "?", "!", "'"])
         }
         precondition(TypingPage.numbers.characters.prefix(10).joined() == "1234567890")
         precondition(TypingWord.isBoundary(" ") && TypingWord.isBoundary("!"))

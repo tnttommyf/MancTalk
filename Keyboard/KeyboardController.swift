@@ -251,6 +251,7 @@ final class KeyboardController: UIInputViewController {
     private var correction = UserDefaults.standard.object(forKey: "correction") as? Bool ?? true
     private let checker = UITextChecker()
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
+    private var revisionEdit = CorrectionRevision()
     private var lastCorrection: (original: String, corrected: String)?
     private var customWords: [String] {
         UserDefaults.standard.stringArray(forKey: "syncedProtectedWords") ?? UserDefaults(suiteName: "group.com.manctalk.shared")?.stringArray(forKey: "protectedWords") ?? []
@@ -374,7 +375,11 @@ final class KeyboardController: UIInputViewController {
             for gap in [leftGap, rightGap] {
                 gap.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 0.5).isActive = true
             }
-            for item in middle.dropFirst() { item.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
+            for item in middle.dropFirst() {
+                let width = item.widthAnchor.constraint(equalTo: first.widthAnchor)
+                width.priority = UILayoutPriority(999)
+                width.isActive = true
+            }
             shift.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: 1.5).isActive = true
             back.widthAnchor.constraint(equalTo: shift.widthAnchor).isActive = true
         }
@@ -440,6 +445,7 @@ final class KeyboardController: UIInputViewController {
         for (index, pair) in letterKeys.enumerated() {
             let (button, letter) = pair
             let title = characters.indices.contains(index) ? characters[index] : (upper ? letter.uppercased() : letter)
+            button.isHidden = title.isEmpty
             button.setTitle(title, for: .normal)
         }
         let shift = page == .letters ? (upper ? "⬆" : "⇧") : (page == .numbers ? "#+=" : "123")
@@ -457,6 +463,8 @@ final class KeyboardController: UIInputViewController {
         pageKey?.setTitle(page == .letters ? "123" : "ABC", for: .normal)
     }
     private func switchPage() {
+        menuRow.isHidden = true
+        menuTitle.isHidden = true
         page = page.switched
         displayedUppercase = nil
         syncCase()
@@ -473,7 +481,7 @@ final class KeyboardController: UIInputViewController {
             guard let self else { return }
             if self.page != .letters {
                 let characters = self.page.characters
-                if characters.indices.contains(index) { self.insert(characters[index]) }
+                if characters.indices.contains(index), !characters[index].isEmpty { self.insert(characters[index]) }
                 return
             }
             let value = self.displayedUppercase == true ? letter.uppercased() : letter
@@ -483,18 +491,30 @@ final class KeyboardController: UIInputViewController {
         button.titleLabel?.font = .systemFont(ofSize: 21, weight: .regular)
         button.titleLabel?.adjustsFontSizeToFitWidth = true
         letterKeys.append((button, letter))
-        if letter == "s" {
-            let hold = UILongPressGestureRecognizer(target: self, action: #selector(longS(_:)))
-            hold.cancelsTouchesInView = false
-            button.addGestureRecognizer(hold)
-        }
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdKey(_:)))
+        hold.minimumPressDuration = 0.4
+        hold.cancelsTouchesInView = false
+        button.addGestureRecognizer(hold)
         return button
     }
-    @objc private func longS(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, pendingS != nil else { return }
-        pendingS = nil
-        uppercase = false
-        insert("ß")
+    @objc private func holdKey(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let button = recognizer.view as? UIButton,
+              pendingKey === button, pendingTap != nil else { return }
+        cancelTap()
+        if page == .letters {
+            uppercase = false
+            insert("ß")
+            return
+        }
+        guard let variants = TypingPage.alternatives[button.currentTitle ?? ""] else { return }
+        options(variants + ["✕"]) { [weak self] value in
+            self?.menuRow.isHidden = true
+            self?.menuTitle.isHidden = true
+            if value != "✕" { self?.insert(value) }
+        }
+        for case let option as UIButton in menuRow.arrangedSubviews {
+            option.titleLabel?.font = .systemFont(ofSize: 21)
+        }
     }
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
@@ -519,25 +539,41 @@ final class KeyboardController: UIInputViewController {
         minimum.priority = .defaultHigh
         minimum.isActive = true
         button.isExclusiveTouch = false
-        button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.commitS()
-            if typing && title == "s" && self.page == .letters { self.pendingS = action }
-            else if typing { action() }
+        button.addAction(UIAction { [weak self, weak button] _ in
+            guard let self, let button else { return }
+            self.commitTap()
+            guard typing else { return }
+            let hasVariant = self.page == .letters ? title == "s"
+                : TypingPage.alternatives[button.currentTitle ?? ""] != nil
+            if hasVariant {
+                self.pendingKey = button
+                self.pendingTap = action
+            } else {
+                action()
+            }
         }, for: .touchDown)
         if !typing {
             button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-        } else if title == "s" {
-            button.addAction(UIAction { [weak self] _ in self?.commitS() }, for: [.touchUpInside, .touchUpOutside])
-            button.addAction(UIAction { [weak self] _ in self?.pendingS = nil }, for: .touchCancel)
+        } else {
+            button.addAction(UIAction { [weak self, weak button] _ in
+                if self?.pendingKey === button { self?.commitTap() }
+            }, for: [.touchUpInside, .touchUpOutside])
+            button.addAction(UIAction { [weak self, weak button] _ in
+                if self?.pendingKey === button { self?.cancelTap() }
+            }, for: .touchCancel)
         }
         return button
     }
-    // Resolve s before the next thumb lands, while preserving long-press ß.
-    private var pendingS: (() -> Void)?
-    private func commitS() {
-        let tap = pendingS
-        pendingS = nil
+    // A second thumb commits a pending tap before entering the next character.
+    private weak var pendingKey: UIButton?
+    private var pendingTap: (() -> Void)?
+    private func cancelTap() {
+        pendingTap = nil
+        pendingKey = nil
+    }
+    private func commitTap() {
+        let tap = pendingTap
+        cancelTap()
         tap?()
     }
     // Import a visible draft explicitly, including text entered by system dictation.
@@ -553,6 +589,7 @@ final class KeyboardController: UIInputViewController {
         translated = nil
         undo = nil
         lastCorrection = nil
+        revisionEdit = CorrectionRevision()
         clipboardMode = false
         preview.text = "Auf Englisch …"
     }
@@ -603,8 +640,11 @@ final class KeyboardController: UIInputViewController {
         if (correction || learning), TypingWord.isBoundary(value), cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty,
            let before = textDocumentProxy.documentContextBeforeInput {
             typed = before
-            if !correction || correctLastWord() { learnLastWord() }
+            if !revisionEdit.skipCorrection(before: before) {
+                if !correction || correctLastWord() { learnLastWord() }
+            }
         }
+        revisionEdit.inserted(value)
         textDocumentProxy.insertText(value)
         finishEditing(letter: value.first?.isLetter == true)
     }
@@ -632,7 +672,8 @@ final class KeyboardController: UIInputViewController {
         deleteTimer = nil
     }
     override func viewWillDisappear(_ animated: Bool) {
-        pendingS = nil
+        cancelTap()
+        revisionEdit = CorrectionRevision()
         previewTask?.cancel()
         previewTask = nil
         stopDeleting()
@@ -640,6 +681,14 @@ final class KeyboardController: UIInputViewController {
     }
     private func erase() {
         beginEditing()
+        if revisionEdit.active {
+            if cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty,
+               let before = textDocumentProxy.documentContextBeforeInput {
+                revisionEdit.willDelete(before: before)
+            } else {
+                revisionEdit = CorrectionRevision()
+            }
+        }
         textDocumentProxy.deleteBackward()
         finishEditing()
     }
@@ -748,6 +797,7 @@ final class KeyboardController: UIInputViewController {
         guard !clipboardMode, draftActive else { return }
         guard cursorAtEnd else { preview.text = "Cursor ans Textende setzen"; return }
         guard let actual = visibleDraft() else { return }
+        revisionEdit = CorrectionRevision()
         if let old = undo, actual == old.result {
             pending?.cancel()
             requestRevision = UUID()
@@ -812,9 +862,16 @@ final class KeyboardController: UIInputViewController {
     }
     // Do not teach the dictionary an unresolved misspelling.
     private func correctLastWord() -> Bool {
-        guard let word = TypingWord.last(in: typed), word.count > 2,
-              !TypingWord.isProtected(word, custom: customWords),
-              (learned[word.lowercased()] ?? 0) < 2 else { return false }
+        guard let word = TypingWord.last(in: typed), word.count > 2 else { return false }
+        let custom = customWords
+        guard !TypingWord.isProtected(word, custom: custom), !TypingWord.isFragment(word) else { return false }
+        let joined = target == "en" ? TypingWord.joinedWord(in: typed, custom: custom, learned: learned) : nil
+        if let joined, let prefix = joined.source.split(separator: " ").first,
+           TypingWord.isFragment(String(prefix)),
+           joined.source.replacingOccurrences(of: " ", with: "") == joined.result {
+            return replaceEnding(joined.source, with: joined.result)
+        }
+        guard (learned[word.lowercased()] ?? 0) < 2 else { return false }
         let range = NSRange(word.startIndex..., in: word)
         let available = UITextChecker.availableLanguages
         func language(_ code: String) -> String? {
@@ -826,18 +883,31 @@ final class KeyboardController: UIInputViewController {
         guard miss == range else { return false }
         if let other = language(target == "en" ? "en" : "de"),
            checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return true }
+        // An intact German or English second word has already returned above.
+        if primary.hasPrefix("de"), let joined {
+            let noun = word.capitalized
+            let nounRange = NSRange(noun.startIndex..., in: noun)
+            if checker.rangeOfMisspelledWord(in: noun, range: nounRange, startingAt: 0, wrap: false,
+                                             language: primary).location != NSNotFound {
+                return replaceEnding(joined.source, with: joined.result)
+            }
+        }
         let candidates = checker.guesses(forWordRange: range, in: word, language: primary) ?? []
         let common = ["nicht", "jetzt", "schon", "heute", "immer", "wieder", "machen", "schreiben", "schnell", "einfach"]
         let fallback = common.first { TypingWord.neighboringTypos(word, $0) }
         let local = word.first?.isUppercase == true ? fallback?.capitalized : fallback
-        guard let guess = TypingWord.bestCorrection(word, candidates) ?? local,
-              textDocumentProxy.documentContextBeforeInput == typed,
+        guard let guess = TypingWord.bestCorrection(word, candidates) ?? local else { return false }
+        return replaceEnding(word, with: guess)
+    }
+    private func replaceEnding(_ word: String, with guess: String) -> Bool {
+        guard typed.hasSuffix(word), textDocumentProxy.documentContextBeforeInput == typed,
               cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty else { return false }
         let shared = zip(word, guess).prefix { $0.0 == $0.1 }.count
         for _ in word.dropFirst(shared) { textDocumentProxy.deleteBackward() }
         let suffix = String(guess.dropFirst(shared))
         if !suffix.isEmpty { textDocumentProxy.insertText(suffix) }
         typed = String(typed.dropLast(word.count)) + guess
+        revisionEdit.record(beforeWord: String(typed.dropLast(guess.count)), corrected: guess)
         lastCorrection = (word, guess)
         return true
     }
@@ -894,6 +964,7 @@ final class KeyboardController: UIInputViewController {
                             self.typed = String(self.typed.dropLast(last.corrected.count + 1)) + last.original + " "
                             self.learned[last.original.lowercased()] = 2
                             UserDefaults.standard.set(self.learned, forKey: "learnedWords")
+                            self.revisionEdit = CorrectionRevision()
                             self.lastCorrection = nil
                             self.refresh()
                         }
