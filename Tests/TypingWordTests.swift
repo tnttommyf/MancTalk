@@ -1,6 +1,13 @@
 @main
 struct TypingWordTests {
     static func main() {
+        for word in ["Samma", "samma", "SAMMA", "borh", "Borh", "MancTalk", "Jürgen", "Lisa"] {
+            precondition(TypingWord.isProtected(word, custom: []))
+        }
+        precondition(TypingWord.isProtected("TOMMY", custom: ["Tommy"]))
+        precondition(TypingWord.isProtected("Müller", custom: ["Frau Müller"]))
+        precondition(!TypingWord.isProtected("nocjt", custom: ["nicht"]))
+        precondition(!TypingWord.isProtected("Sam", custom: []))
         precondition(TypingPage.letters.switched == .numbers)
         precondition(TypingPage.numbers.switched == .letters)
         precondition(TypingPage.symbols.switched == .letters)

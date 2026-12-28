@@ -20,6 +20,16 @@ enum TypingPage {
 }
 
 enum TypingWord {
+    static let colloquial = ["Samma", "borh"]
+    private static let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"] + colloquial
+
+    static func isProtected(_ word: String, custom: [String]) -> Bool {
+        let matches: (String) -> Bool = { $0.caseInsensitiveCompare(word) == .orderedSame }
+        return protectedWords.contains(where: matches) || custom.contains { entry in
+            entry.split(whereSeparator: { $0.isWhitespace }).contains { matches(String($0)) }
+        }
+    }
+
     static func isBoundary(_ value: String) -> Bool {
         [" ", "\n", ",", "!", "?", ":", ";", "."].contains(value)
     }

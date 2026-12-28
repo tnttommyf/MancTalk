@@ -13,9 +13,36 @@ private final class MatteKey: UIButton {
         return bounds.insetBy(dx: -row.spacing / 2, dy: -5).contains(point)
     }
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
+    private var accentGradient: CAGradientLayer?
+
+    func setAccent(_ color: UIColor, foreground: UIColor, gradient colors: [UIColor]? = nil) {
+        restingColor = color
+        backgroundColor = isHighlighted ? color.withAlphaComponent(0.65) : color
+        setTitleColor(foreground, for: .normal)
+        accentGradient?.removeFromSuperlayer()
+        accentGradient = nil
+        if let colors {
+            let gradient = CAGradientLayer()
+            gradient.colors = colors.map { $0.cgColor }
+            gradient.startPoint = CGPoint(x: 0.5, y: 0)
+            gradient.endPoint = CGPoint(x: 0.5, y: 1)
+            gradient.frame = bounds
+            gradient.cornerRadius = layer.cornerRadius
+            gradient.opacity = isHighlighted ? 0.65 : 1
+            layer.insertSublayer(gradient, at: 0)
+            accentGradient = gradient
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        accentGradient?.frame = bounds
+    }
+
     override var isHighlighted: Bool {
         didSet {
             backgroundColor = isHighlighted ? restingColor.withAlphaComponent(0.65) : restingColor
+            accentGradient?.opacity = isHighlighted ? 0.65 : 1
         }
     }
 }
@@ -25,6 +52,15 @@ final class KeyboardController: UIInputViewController {
     private var deleteTimer: Timer?
     private var typingRows: [UIStackView] = []
     private let preview = UILabel()
+    private enum ButtonColor: String, CaseIterable {
+        case automatic = "Auto"
+        case orange = "Orange"
+        case pink = "Pink"
+        case metallicBlue = "Metallic Blau"
+        case red = "Rot"
+    }
+    private var buttonColor = ButtonColor(rawValue: UserDefaults.standard.string(forKey: "menuAccentMode") ?? "") ?? .automatic
+    private weak var translationKey: UIButton?
     private enum MenuEmoji: String, CaseIterable {
         case bee = "🐝"
         case santa = "🎅"
@@ -46,6 +82,23 @@ final class KeyboardController: UIInputViewController {
         case panda = "🐼"
         case crown = "👑"
         case tree = "🎄"
+
+        var accent: Int {
+            switch self {
+            case .bee: return 0xFFA636
+            case .santa, .heart, .ladybug: return 0xFF7075
+            case .spring: return 0xFFA7CD
+            case .snowman: return 0xA9DEFF
+            case .halloween, .fox: return 0xFF923D
+            case .easter, .summer, .star, .crown: return 0xFFD355
+            case .autumn, .cat: return 0xF5A86B
+            case .moon, .rainbow: return 0xC4ABFF
+            case .butterfly: return 0x70BEFF
+            case .dog: return 0xDEB28F
+            case .panda: return 0xE2E5EB
+            case .tree: return 0x64D39A
+            }
+        }
 
         var accessibilityName: String {
             switch self {
@@ -75,7 +128,48 @@ final class KeyboardController: UIInputViewController {
     private var menuEmoji = MenuEmoji(rawValue: UserDefaults.standard.string(forKey: "menuButtonEmoji") ?? "") ?? .bee
     private weak var menuEmojiKey: UIButton?
 
+    private func applyButtonColor() {
+        guard let button = translationKey as? MatteKey else { return }
+        let dark = UIColor(white: 0.10, alpha: 1)
+        switch buttonColor {
+        case .automatic:
+            let rgb = menuEmoji.accent
+            let color = UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
+                                green: CGFloat((rgb >> 8) & 255) / 255,
+                                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            button.setAccent(color, foreground: dark)
+        case .orange:
+            button.setAccent(UIColor(red: 1, green: 0.65, blue: 0.21, alpha: 1), foreground: dark)
+        case .pink:
+            button.setAccent(UIColor(red: 1, green: 0.36, blue: 0.65, alpha: 1), foreground: dark)
+        case .metallicBlue:
+            button.setAccent(UIColor(red: 0.38, green: 0.61, blue: 0.86, alpha: 1), foreground: dark,
+                             gradient: [
+                                UIColor(red: 0.68, green: 0.84, blue: 0.98, alpha: 1),
+                                UIColor(red: 0.40, green: 0.64, blue: 0.88, alpha: 1),
+                                UIColor(red: 0.25, green: 0.46, blue: 0.72, alpha: 1)
+                             ])
+        case .red:
+            button.setAccent(UIColor(red: 0.86, green: 0.16, blue: 0.23, alpha: 1), foreground: .white)
+        }
+    }
+
+    private func buttonColorMenu() {
+        let colors = ButtonColor.allCases
+        let labels = colors.map { color in
+            (color == buttonColor ? "✓ " : "") + color.rawValue
+        }
+        options(labels) { [weak self] label in
+            guard let self, let index = labels.firstIndex(of: label) else { return }
+            self.buttonColor = colors[index]
+            UserDefaults.standard.set(self.buttonColor.rawValue, forKey: "menuAccentMode")
+            self.applyButtonColor()
+            self.menuRow.isHidden = true
+            self.menuTitle.isHidden = true
+        }
+    }
     private func applyMenuEmoji() {
+        applyButtonColor()
         menuTitle.text = menuEmoji.rawValue + " MancTalk"
         menuEmojiKey?.setTitle(menuEmoji.rawValue, for: .normal)
         menuEmojiKey?.accessibilityLabel = "MancTalk-Menü, " + menuEmoji.accessibilityName
@@ -193,7 +287,6 @@ final class KeyboardController: UIInputViewController {
         syncCase()
         fetchDictionary(force: true)
     }
-    private let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Samma","borh","Mr","Mrs","Mrs Boobs"]
     private var live = UserDefaults.standard.object(forKey: "live") as? Bool ?? true
     private var pending: Task<Void, Never>?
     private var translated: (source: String, result: String)?
@@ -239,6 +332,7 @@ final class KeyboardController: UIInputViewController {
         menuRow.axis = .horizontal
         menuRow.distribution = .fillEqually
         menuRow.isHidden = true
+        translationKey = translate
         menuEmojiKey = bee
         applyMenuEmoji()
         menuTitle.textAlignment = .center
@@ -617,7 +711,7 @@ final class KeyboardController: UIInputViewController {
                 req.timeoutInterval = 15
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.setValue("Bearer " + self.token, forHTTPHeaderField: "Authorization")
-                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self.customWords + ["Samma", "borh"]])
+                req.httpBody = try JSONSerialization.data(withJSONObject: ["text": source, "target": language, "style": currentStyle, "tone": currentTone, "protectedWords": self.customWords + TypingWord.colloquial])
                 let (data, response) = try await URLSession.shared.data(for: req)
                 guard !Task.isCancelled, self.requestRevision == revision, self.textDocumentProxy.documentIdentifier == document else { return }
                 if !clipboard, self.visibleDraft() != source { self.refresh(); return }
@@ -719,7 +813,7 @@ final class KeyboardController: UIInputViewController {
     // Do not teach the dictionary an unresolved misspelling.
     private func correctLastWord() -> Bool {
         guard let word = TypingWord.last(in: typed), word.count > 2,
-              !(protectedWords + customWords).contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }),
+              !TypingWord.isProtected(word, custom: customWords),
               (learned[word.lowercased()] ?? 0) < 2 else { return false }
         let range = NSRange(word.startIndex..., in: word)
         let available = UITextChecker.availableLanguages
@@ -774,10 +868,11 @@ final class KeyboardController: UIInputViewController {
                 self.clipboardMode = true
                 self.request(text, clipboard: true)
             } else {
-                self.options(["Verbinden", "Diktat", "Live", "Emoji", "➡"]) { [weak self] value in
+                self.options(["Verbinden", "Diktat", "Live", "Farbe", "Emoji", "➡"]) { [weak self] value in
                     guard let self else { return }
                     if value == "Verbinden" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.importConnection(); return }
                     if value == "Diktat" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.captureDraft(); return }
+                    if value == "Farbe" { self.buttonColorMenu(); return }
                     if value == "Emoji" { self.menuEmojiPicker(); return }
                     if value == "➡" { self.extraSettings(); return }
                     if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") }
