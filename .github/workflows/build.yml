@@ -2,7 +2,7 @@ name: MancTalk checks
 on:
   workflow_dispatch:
   push:
-    branches: [main, fix/input-13]
+    branches: [main, fix/input-13, fix/input-15]
     paths:
       - 'App/**'
       - 'Keyboard/**'
