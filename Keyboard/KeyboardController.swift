@@ -3,14 +3,15 @@ import Security
 import NaturalLanguage
 // Include the gaps in touch targets without changing key frames.
 private final class TypingRow: UIStackView {
+    var verticalPadding: CGFloat = 5
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -spacing / 2, dy: -5).contains(point)
+        bounds.insetBy(dx: -spacing / 2, dy: -verticalPadding).contains(point)
     }
 }
 private final class MatteKey: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard let row = superview as? TypingRow else { return super.point(inside: point, with: event) }
-        return bounds.insetBy(dx: -row.spacing / 2, dy: -5).contains(point)
+        return bounds.insetBy(dx: -row.spacing / 2, dy: -row.verticalPadding).contains(point)
     }
     var restingColor = UIColor(red: 0.19, green: 0.20, blue: 0.22, alpha: 1)
     private var accentGradient: CAGradientLayer?
@@ -49,8 +50,11 @@ private final class MatteKey: UIButton {
 final class KeyboardController: UIInputViewController {
     private let stack = UIStackView()
     private var preferredHeight: NSLayoutConstraint?
+    private var leftInset: NSLayoutConstraint?
+    private var rightInset: NSLayoutConstraint?
+    private var lastScale: CGFloat = 0
     private var deleteTimer: Timer?
-    private var typingRows: [UIStackView] = []
+    private var typingRows: [TypingRow] = []
     private let preview = UILabel()
     private enum ButtonColor: String, CaseIterable {
         case automatic = "Auto"
@@ -309,8 +313,14 @@ final class KeyboardController: UIInputViewController {
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5), stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5), stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5), stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        let height = view.heightAnchor.constraint(equalToConstant: 273)
+        let left = stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6)
+        let right = stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6)
+        leftInset = left
+        rightInset = right
+        NSLayoutConstraint.activate([left, right,
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 5),
+            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
+        let height = view.heightAnchor.constraint(equalToConstant: 250)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         preferredHeight = height
@@ -428,7 +438,29 @@ final class KeyboardController: UIInputViewController {
         super.viewWillLayoutSubviews()
         let compact = traitCollection.verticalSizeClass == .compact
         let menuVisible = !menuRow.isHidden
-        let desired: CGFloat = compact ? (menuVisible ? 315 : 249) : (menuVisible ? 379 : 273)
+        // The portrait reference spans 1280 units, with 619 from the first to last key edge.
+        // Leave the system globe and dictation area to iOS.
+        let width = view.bounds.width
+        guard width > 0, typingRows.count == 4 else { return }
+        let scale = (compact ? 391 : min(max(width, 320), 440)) / 1280
+        if scale != lastScale {
+            lastScale = scale
+            leftInset?.constant = 19 * scale
+            rightInset?.constant = -19 * scale
+            stack.spacing = 32.5 * scale
+            for row in typingRows {
+                row.spacing = 17.5 * scale
+                row.verticalPadding = stack.spacing / 2
+                for case let key as UIButton in row.arrangedSubviews {
+                    key.layer.cornerRadius = 25 * scale
+                }
+            }
+            for (key, _) in letterKeys {
+                key.titleLabel?.font = .systemFont(ofSize: 64 * scale, weight: .regular)
+            }
+        }
+        // Two 5pt insets, the 42pt translation header and its 8pt gap.
+        let desired: CGFloat = 60 + 619 * scale + (menuVisible ? (compact ? 66 : 106) : 0)
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
