@@ -1,6 +1,16 @@
 @main
 struct TypingWordTests {
     static func main() {
+        for (input, expected) in [("Mott", "Mit"), ("mott", "mit"), ("weiss", "weiß"),
+                                  ("Weisst", "Weißt"), ("strasse", "Straße"), ("spass", "Spaß"),
+                                  ("heisst", "heißt"), ("gross", "groß"), ("süss", "süß"),
+                                  ("Grüsse", "Grüße"), ("draussen", "draußen")] {
+            precondition(TypingWord.germanSpelling(input) == expected, input)
+        }
+        for word in ["dass", "muss", "Kuss", "Masse", "Busse", "weisslich", "weiß", "MOTT", "Motto", "Samma"] {
+            precondition(TypingWord.germanSpelling(word) == nil, word)
+        }
+        precondition(TypingWord.isProtected("Mott", custom: ["Mott"]))
         let joined = TypingWord.joinedWord(in: "Das ist ein wrfah", custom: [], learned: [:])
         precondition(joined?.source == "ein wrfah" && joined?.result == "einfach")
         precondition(TypingWord.joinedWord(in: "Ein wrfah", custom: [], learned: [:])?.result == "Einfach")

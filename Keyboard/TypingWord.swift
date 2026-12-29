@@ -29,6 +29,34 @@ enum TypingPage {
 
 enum TypingWord {
     static let colloquial = ["Samma", "borh"]
+    // Explicit spellings only. Pairs like Masse/Maße and Busse/Buße need context.
+    private static let germanSpellings: [String: String] = {
+        let words = """
+        weiß weißt weißer weiße weißes weißen weißem Weißwein Weißbrot
+        heiß heißt heiße heißen heißer heißes heißem heißesten
+        groß großartig große großer großes großen großem größer größere größeren größter größte Größe Größen Großeltern
+        Straße Straßen Straßenbahn Fußball Fuß Füße Füßen barfuß draußen außen außer außerdem äußerst
+        Spaß Späße süß süße süßer süßen süßes süßem fleißig fleißige fleißiger fleißigen
+        Gruß grüße grüßen grüßt begrüßen begrüßt begrüße
+        schließlich schließen schließt schließe abschließen anschließend ausschließlich regelmäßig gemäß
+        genießen genießt genieße fließen fließt schießen schießt schieße
+        scheiße scheiß scheißegal beißen beißt reißen reißt stoßen stößt stoße dreißig dreißigste
+        """
+        var result = ["mott": "mit"]
+        for token in words.split(whereSeparator: { $0.isWhitespace }) {
+            let word = String(token)
+            result[word.lowercased().replacingOccurrences(of: "ß", with: "ss")] = word
+        }
+        return result
+    }()
+
+    static func germanSpelling(_ original: String) -> String? {
+        let lower = original.lowercased()
+        guard let spelling = germanSpellings[lower],
+              original == lower || original == original.capitalized else { return nil }
+        return original.first?.isUppercase == true ? spelling.capitalized : spelling
+    }
+
     private static let protectedWords = ["Movie","Muvy","Navy","Ruxy","Ruxxy","Cherry","Nicegram","MancTalk","Jürgen","Pocketwanker","Lisa","Mr","Mrs","Mrs Boobs"] + colloquial
 
     static func isProtected(_ word: String, custom: [String]) -> Bool {
