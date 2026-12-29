@@ -42,7 +42,7 @@ enum TypingWord {
         genießen genießt genieße fließen fließt schießen schießt schieße
         scheiße scheiß scheißegal beißen beißt reißen reißt stoßen stößt stoße dreißig dreißigste
         """
-        var result = ["mott": "mit"]
+        var result = [String: String]()
         for token in words.split(whereSeparator: { $0.isWhitespace }) {
             let word = String(token)
             result[word.lowercased().replacingOccurrences(of: "ß", with: "ss")] = word
@@ -133,6 +133,41 @@ enum TypingWord {
         return abs(x.0 - y.0) <= 1 && abs(x.1 - y.1) <= 1
     }
 
+    // A neighbouring initial on a finite verb is more likely after its subject
+    // than after an article. Do not use this override for arbitrary nouns.
+    private static let verbForms = [
+        "ich": ["muss", "will", "darf", "soll", "möchte", "werde"],
+        "du": ["musst", "willst", "darfst", "sollst", "möchtest", "wirst"],
+        "er": ["muss", "will", "darf", "soll", "möchte", "wird"],
+        "sie": ["muss", "will", "darf", "soll", "möchte", "wird", "müssen", "wollen", "sollen"],
+        "es": ["muss", "will", "darf", "soll", "wird"],
+        "man": ["muss", "darf", "soll", "möchte", "wird"],
+        "wir": ["müssen", "wollen", "dürfen", "sollen", "möchten", "werden"],
+        "ihr": ["müsst", "wollt", "dürft", "sollt", "möchtet", "werdet"]
+    ]
+
+    static func contextCorrection(_ word: String, in text: String) -> String? {
+        let lower = word.lowercased()
+        guard (3...8).contains(word.count), word == lower || word == word.capitalized,
+              let initial = lower.first, let end = lower.last else { return nil }
+        let prefix = text.suffix(64).dropLast(word.count)
+        let previous = prefix.last == " " ? last(in: String(prefix.dropLast()))?.lowercased() : nil
+        if let previous, let verbs = verbForms[previous], !verbs.contains(lower),
+           let verb = verbs.first(where: { $0.dropFirst() == lower.dropFirst() && nearby(initial, $0.first!) && initial != $0.first }) {
+            return verb
+        }
+        // Short function words can pass the second-language dictionary.
+        // Match both anchors and allow only an adjacent vowel or a repeated final tap.
+        guard lower != "mut", lower.count == 3 || (lower.count == 4 && lower.dropLast().last == end),
+              "aeiou".contains(lower.dropFirst().first!) else { return nil }
+        let matches = ["mit", "mir", "wir", "dir", "für", "nur", "vom", "zum", "zur"].filter {
+            $0.first == initial && $0.last == end &&
+            nearby(lower.dropFirst().first!, $0.dropFirst().first!) && $0 != lower
+        }
+        guard matches.count == 1, let match = matches.first else { return nil }
+        return previous == nil && word.first?.isUppercase == true ? match.capitalized : match
+    }
+
     // Weighted edit distance: an adjacent tap or swapped pair costs less than a missing key.
     static func typingCost(_ a: [Character], _ b: [Character]) -> Int {
         var previous = (0...b.count).map { $0 * 10 }
@@ -141,7 +176,10 @@ enum TypingWord {
             var row = [(i + 1) * 10]
             for j in b.indices {
                 let substitution = a[i] == b[j] ? 0 : (nearby(a[i], b[j]) ? 4 : 13)
-                var cost = min(row[j] + 10, previous[j + 1] + 10, previous[j] + substitution)
+                // Repeated taps and missing halves of double letters are common.
+                let extra = i > 0 && a[i] == a[i - 1] ? 5 : 10
+                let missing = j > 0 && b[j] == b[j - 1] ? 6 : 10
+                var cost = min(row[j] + missing, previous[j + 1] + extra, previous[j] + substitution)
                 if i > 0, j > 0, a[i] == b[j - 1], a[i - 1] == b[j] {
                     cost = min(cost, older[j - 1] + 5)
                 }
@@ -159,6 +197,11 @@ enum TypingWord {
         guard (3...40).contains(input.count), let initial = input.first,
               input.allSatisfy({ $0.isLetter }) else { return nil }
         guard original == lower || original == original.capitalized else { return nil }
+        // The system dictionary supplies inflected forms and compounds as well.
+        if german, lower.contains("ss") {
+            let sharp = guesses.filter { $0.contains("ß") && $0.lowercased().replacingOccurrences(of: "ß", with: "ss") == lower }
+            if let match = sharp.first { return original.first?.isUppercase == true ? match.capitalized : match }
+        }
         var options = Array(guesses.prefix(6))
         if german {
             options += vocabulary[initial] ?? []
@@ -172,16 +215,7 @@ enum TypingWord {
             guard seen.insert(key).inserted, key != lower, candidate.allSatisfy({ $0.isLetter }),
                   key.count >= 2, abs(input.count - key.count) <= (input.count >= 10 ? 3 : 2) else { continue }
             let letters = Array(key)
-            var cost = typingCost(input, letters)
-            // Discount a duplicated tap in long words with a clear match.
-            if input.count >= 10, cost > 34, key.first == initial {
-                for i in input.indices.dropFirst() where input[i] == input[i - 1] {
-                    var single = input
-                    single.remove(at: i)
-                    cost = min(cost, typingCost(single, letters) + 3)
-                    break
-                }
-            }
+            let cost = typingCost(input, letters)
             let system = guesses.prefix(6).contains(candidate)
             let limit: Int
             switch input.count {
@@ -195,7 +229,9 @@ enum TypingWord {
             let droppedEnd = input.count >= 10 && letters.dropLast().last == input.last
             if cost > 14 && (key.first != initial || (key.last != input.last && !droppedEnd)) { continue }
             if cost >= 20 && input.count < 8 && key.prefix(2) != lower.prefix(2) { continue }
-            if !system && input.count > 3 && key.last != input.last && !droppedEnd && cost > 5 { continue }
+            let repeatedEnd = input.count >= 5 && input.last == input.dropLast().last &&
+                key.prefix(2) == lower.prefix(2) && cost <= 10
+            if !system && input.count > 3 && key.last != input.last && !droppedEnd && !repeatedEnd && cost > 5 { continue }
             if cost < best {
                 second = best
                 best = cost

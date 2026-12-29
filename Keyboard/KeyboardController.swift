@@ -900,7 +900,7 @@ final class KeyboardController: UIInputViewController {
         guard !systemWords.contains(word.lowercased()), !TypingWord.isProtected(word, custom: custom),
               !TypingWord.isFragment(word) else { return false }
         // Run before learned counts and bilingual spell checks can accept the typo.
-        if target == "en", let spelling = TypingWord.germanSpelling(word) {
+        if target == "en", let spelling = TypingWord.germanSpelling(word) ?? TypingWord.contextCorrection(word, in: typed) {
             return replaceEnding(word, with: spelling)
         }
         let joined = target == "en" ? TypingWord.joinedWord(in: typed, custom: custom, learned: learned).flatMap { pair in

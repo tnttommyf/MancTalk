@@ -1,7 +1,7 @@
 @main
 struct TypingWordTests {
     static func main() {
-        for (input, expected) in [("Mott", "Mit"), ("mott", "mit"), ("weiss", "weiß"),
+        for (input, expected) in [("weiss", "weiß"),
                                   ("Weisst", "Weißt"), ("strasse", "Straße"), ("spass", "Spaß"),
                                   ("heisst", "heißt"), ("gross", "groß"), ("süss", "süß"),
                                   ("Grüsse", "Grüße"), ("draussen", "draußen")] {
@@ -11,6 +11,18 @@ struct TypingWordTests {
             precondition(TypingWord.germanSpelling(word) == nil, word)
         }
         precondition(TypingWord.isProtected("Mott", custom: ["Mott"]))
+        for (text, expected) in [("Mot", "Mit"), ("komm mot", "mit"), ("mott", "mit"), ("mor", "mir"),
+                                 ("er Nuss", "muss"), ("Ich nuss", "muss"), ("du nusst", "musst"), ("wir nüssen", "müssen")] {
+            precondition(TypingWord.contextCorrection(TypingWord.last(in: text)!, in: text) == expected, text)
+        }
+        for text in ["eine Nuss", "Nuss", "MOT", "Mut", "gut", "er muss", "wir sind", "ich, Nuss", "wir sollen", "ihr wollt", "sie sollen", "wir wollen"] {
+            precondition(TypingWord.contextCorrection(TypingWord.last(in: text)!, in: text) == nil, text)
+        }
+        for (input, expected) in [("jezzz", "jetzt"), ("macjen", "machen"), ("kannn", "kann"),
+                                  ("halen", "hallen"), ("Fussballplatz", "Fußballplatz"), ("Kalendder", "Kalender")] {
+            precondition(TypingWord.bestCorrection(input, [expected], german: true) == expected, input)
+        }
+        precondition(TypingWord.bestCorrection("jezzz", [], german: true) == "jetzt")
         let joined = TypingWord.joinedWord(in: "Das ist ein wrfah", custom: [], learned: [:])
         precondition(joined?.source == "ein wrfah" && joined?.result == "einfach")
         precondition(TypingWord.joinedWord(in: "Ein wrfah", custom: [], learned: [:])?.result == "Einfach")
