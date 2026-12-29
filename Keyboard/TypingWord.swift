@@ -124,6 +124,9 @@ enum TypingWord {
     schreiben geschrieben schreibst schnell schneller langsam funktioniert klappt wechseln auswählen
     Finger scrollen Tastatur Übersetzung Autokorrektur Korrektur Buchstaben Wörter Nachricht
     verbessern genau natürlich richtig falsch zurück drücken löschen sehen sieht geht
+    gucken schauen testen gehen fahren spielen treffen reden warten essen holen nehmen
+    hören finden wissen verstehen lesen suchen sagen geben denken arbeiten helfen laden
+    siehst weißt meinst machst schreibst sagst hast gehts scheint andere leider Daten Wörterbuch
     """
     private static let vocabulary = Dictionary(grouping: Set(frequent.split(whereSeparator: { $0.isWhitespace }).map(String.init)),
                                                by: { $0.lowercased().first! })
@@ -271,7 +274,49 @@ enum TypingWord {
         return previous[b.count]
     }
 
-    static func bestCorrection(_ original: String, _ guesses: [String], german: Bool = false) -> String? {
+    // The string passed to UITextChecker must use the same UTF-16 offsets
+    // as its word range, including after emoji or a decomposed umlaut.
+    static func spellingContext(_ text: String, word: String) -> (String, NSRange) {
+        let context = String(text.suffix(96))
+        return (context, NSRange(context.index(context.endIndex, offsetBy: -word.count)..., in: context))
+    }
+
+    static func precedingWord(in text: String, word: String) -> String? {
+        let prefix = text.suffix(80).dropLast(word.count)
+        guard prefix.last == " " else { return nil }
+        return last(in: String(prefix.dropLast()))?.lowercased()
+    }
+
+    // Complete two-letter fragments only when verb agreement disambiguates
+    // a personal pronoun. Never expand ordinary short words or initials.
+    static func shortCompletion(_ word: String, after previous: String?,
+                                suggestions: @autoclosure () -> [String]) -> String? {
+        guard word.count == 2, word == word.lowercased(), let previous else { return nil }
+        let pronouns: [String]
+        if previous.hasSuffix("en") || ["sind", "tun"].contains(previous) {
+            pronouns = ["wir", "sie"]
+        } else if previous.hasSuffix("t") && !previous.hasSuffix("st") {
+            pronouns = ["ihr", "sie"]
+        } else if previous.hasSuffix("e") {
+            pronouns = ["ich"]
+        } else { return nil }
+        guard let match = pronouns.first(where: { $0.hasPrefix(word) }) else { return nil }
+        // Only ask iOS for completions on a plausible, incomplete pronoun.
+        let results = suggestions()
+        guard results.contains(match) || (previous.hasSuffix("en") && match == "wir") else { return nil }
+        return match
+    }
+
+    // Look for a sequence of neighbouring taps rather than accepting an
+    // arbitrary edit at the start or end of a word.
+    private static func nearbyRun(_ input: [Character], _ letters: [Character]) -> Bool {
+        guard input.count >= 5, input.count == letters.count,
+              input.prefix(2) == letters.prefix(2) else { return false }
+        let changes = input.indices.filter { input[$0] != letters[$0] }
+        return changes.count <= 3 && changes.allSatisfy { nearby(input[$0], letters[$0]) }
+    }
+
+    static func bestCorrection(_ original: String, _ guesses: [String], german: Bool = false, lexicon: Set<String> = [], previous: String? = nil) -> String? {
         let lower = original.lowercased()
         let input = Array(lower)
         guard (3...40).contains(input.count), let initial = input.first,
@@ -282,9 +327,16 @@ enum TypingWord {
             let sharp = guesses.filter { $0.contains("ß") && $0.lowercased().replacingOccurrences(of: "ß", with: "ss") == lower }
             if let match = sharp.first { return original.first?.isUppercase == true ? match.capitalized : match }
         }
-        var options = Array(guesses.prefix(6))
+        let systemOptions = Array(guesses.prefix(12))
+        var options = systemOptions
         if german {
             options += vocabulary[initial] ?? []
+            // A slipped initial never reaches the original first-letter bucket.
+            if input.count >= 5 {
+                for (letter, group) in vocabulary where letter != initial && nearby(letter, initial) {
+                    options += group.filter { $0.lowercased().dropFirst() == lower.dropFirst() }
+                }
+            }
             if input.count == 3 { options += ["wie", "die", "der", "das", "den", "und", "ich", "mit"] }
         }
         var seen = Set<String>()
@@ -296,7 +348,8 @@ enum TypingWord {
                   key.count >= 2, abs(input.count - key.count) <= (input.count >= 10 ? 3 : 2) else { continue }
             let letters = Array(key)
             let cost = typingCost(input, letters)
-            let system = guesses.prefix(6).contains(candidate)
+            let system = systemOptions.contains(candidate)
+            let run = german && cost <= 12 && nearbyRun(input, letters)
             let limit: Int
             switch input.count {
             case 3: limit = system ? 10 : 8
@@ -305,18 +358,24 @@ enum TypingWord {
             case 8...10: limit = 20
             default: limit = 37
             }
-            guard cost <= limit else { continue }
+            guard cost <= limit || run else { continue }
             let droppedEnd = input.count >= 10 && letters.dropLast().last == input.last
             if cost > 14 && (key.first != initial || (key.last != input.last && !droppedEnd)) { continue }
             if cost >= 20 && input.count < 8 && key.prefix(2) != lower.prefix(2) { continue }
             let repeatedEnd = input.count >= 5 && input.last == input.dropLast().last &&
                 key.prefix(2) == lower.prefix(2) && cost <= 10
-            if !system && input.count > 3 && key.last != input.last && !droppedEnd && !repeatedEnd && cost > 5 { continue }
-            if cost < best {
+            if !system && input.count > 3 && key.last != input.last && !droppedEnd && !repeatedEnd && !run && cost > 5 { continue }
+            // Only boost words independently proposed by the checker or vocabulary.
+            // Never enumerate or insert contacts and text shortcuts as guesses.
+            var score = cost
+            if system && lexicon.contains(key) { score -= 3 }
+            if german, previous == "du", key.hasSuffix("st") { score -= 3 }
+            if german, let previous, ["wir", "sie"].contains(previous), key.hasSuffix("en") { score -= 3 }
+            if score < best {
                 second = best
-                best = cost
+                best = score
                 winner = candidate
-            } else { second = min(second, cost) }
+            } else { second = min(second, score) }
         }
         guard let winner, second - best >= 3 else { return nil }
         return original.first?.isUppercase == true ? winner.capitalized : winner

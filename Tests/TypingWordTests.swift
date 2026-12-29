@@ -1,3 +1,4 @@
+import Foundation
 @main
 struct TypingWordTests {
     static func main() {
@@ -42,6 +43,25 @@ struct TypingWordTests {
             sentence += corrected + " "
         }
         precondition(sentence == "Jetzt geht auch nicht ")
+        let draft = String(repeating: "🐝", count: 100) + " wie du siejst"
+        let (context, range) = TypingWord.spellingContext(draft, word: "siejst")
+        precondition(context.count == 96 && (context as NSString).substring(with: range) == "siejst")
+        precondition(TypingWord.precedingWord(in: draft, word: "siejst") == "du")
+        precondition(TypingWord.shortCompletion("wi", after: "gucken", suggestions: ["wie","wir"]) == "wir")
+        precondition(TypingWord.shortCompletion("wi", after: "fahren", suggestions: []) == "wir")
+        precondition(TypingWord.shortCompletion("ic", after: "komme", suggestions: ["ich"]) == "ich")
+        precondition(TypingWord.shortCompletion("ih", after: "fahrt", suggestions: ["ihr"]) == "ihr")
+        precondition(TypingWord.shortCompletion("wi", after: nil, suggestions: ["wir"]) == nil)
+        for word in ["in", "am", "er", "du", "da", "so", "WI", "zu", "ich", "es", "ja"] {
+            precondition(TypingWord.shortCompletion(word, after: "gehen", suggestions: ["wir","sie"]) == nil)
+        }
+        for (input, expected) in [("Hucken", "Gucken"), ("jezuz", "jetzt"), ("siejst", "siehst"),
+                                  ("dazen", "Daten"), ("gebn", "geben")] {
+            precondition(TypingWord.bestCorrection(input, [], german: true) == expected, input)
+        }
+        precondition(TypingWord.bestCorrection("Hsus", ["Haus", "Hdus"], lexicon: ["haus"]) == "Haus")
+        precondition(TypingWord.bestCorrection("Hsus", [], lexicon: ["haus"]) == nil)
+        precondition(TypingWord.bestCorrection("gebn", Array(repeating: "Start", count: 7) + ["geben"]) == "geben")
         let joined = TypingWord.joinedWord(in: "Das ist ein wrfah", custom: [], learned: [:])
         precondition(joined?.source == "ein wrfah" && joined?.result == "einfach")
         precondition(TypingWord.joinedWord(in: "Ein wrfah", custom: [], learned: [:])?.result == "Einfach")

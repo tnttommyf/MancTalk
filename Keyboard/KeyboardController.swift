@@ -227,7 +227,7 @@ final class KeyboardController: UIInputViewController {
                 var terms = Set<String>()
                 for entry in lexicon.entries {
                     for text in [entry.userInput, entry.documentText] {
-                        for word in text.split(whereSeparator: { !$0.isLetter }) where word.count >= 3 {
+                        for word in text.split(whereSeparator: { !$0.isLetter }) where word.count >= 2 {
                             terms.insert(word.lowercased())
                         }
                     }
@@ -894,12 +894,29 @@ final class KeyboardController: UIInputViewController {
             UserDefaults.standard.set(learned, forKey: "learnedWords")
         }
     }
+    private func spellingLanguage(_ code: String) -> String? {
+        let available = UITextChecker.availableLanguages
+        let preferred = code == "de" ? "de_DE" : "en_GB"
+        return available.first { $0.replacingOccurrences(of: "-", with: "_") == preferred }
+            ?? available.first { $0 == code || $0.hasPrefix(code + "_") || $0.hasPrefix(code + "-") }
+    }
+
     // Do not teach the dictionary an unresolved misspelling.
     private func correctLastWord() -> Bool {
-        guard let word = TypingWord.last(in: typed), word.count > 2 else { return false }
+        guard let word = TypingWord.last(in: typed), word.count >= 2 else { return false }
         let custom = customWords
         guard !rejectedWords.contains(word.lowercased()), !systemWords.contains(word.lowercased()), !TypingWord.isProtected(word, custom: custom),
               !TypingWord.isFragment(word) else { return false }
+        let german = target == "en"
+        let previous = TypingWord.precedingWord(in: typed, word: word)
+        if word.count == 2 {
+            guard german, previous != nil else { return false }
+            let (context, range) = TypingWord.spellingContext(typed, word: word)
+            guard let completion = TypingWord.shortCompletion(word, after: previous,
+                suggestions: checker.completions(forPartialWordRange: range, in: context,
+                    language: spellingLanguage("de") ?? "de_DE") ?? []) else { return false }
+            return replaceEnding(word, with: completion)
+        }
         // Run before learned counts and bilingual spell checks can accept the typo.
         if target == "en", let spelling = TypingWord.germanSpelling(word) ?? TypingWord.contextCorrection(word, in: typed)
             ?? TypingWord.localCorrection(word, in: typed) {
@@ -916,13 +933,9 @@ final class KeyboardController: UIInputViewController {
         let burst = target == "en" ? TypingWord.burstCorrection(word) : nil
         let known = (learned[word.lowercased()] ?? 0) >= 2
         if known && burst == nil { return false }
-        let range = NSRange(word.startIndex..., in: word)
-        let available = UITextChecker.availableLanguages
-        func language(_ code: String) -> String? {
-            available.first { $0 == code || $0.hasPrefix(code + "_") || $0.hasPrefix(code + "-") }
-        }
-        guard let primary = language(target == "en" ? "de" : "en") else { return false }
-        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
+        let (context, range) = TypingWord.spellingContext(typed, word: word)
+        guard let primary = spellingLanguage(german ? "de" : "en") else { return false }
+        let miss = checker.rangeOfMisspelledWord(in: context, range: range, startingAt: range.location, wrap: false, language: primary)
         if miss.location == NSNotFound { return !known }
         guard miss == range else { return false }
         if let burst {
@@ -931,8 +944,8 @@ final class KeyboardController: UIInputViewController {
                 startingAt: 0, wrap: false, language: primary).location == NSNotFound { return !known }
             return replaceEnding(word, with: burst)
         }
-        if let other = language(target == "en" ? "en" : "de"),
-           checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return true }
+        if let other = spellingLanguage(german ? "en" : "de"),
+           checker.rangeOfMisspelledWord(in: context, range: range, startingAt: range.location, wrap: false, language: other).location == NSNotFound { return true }
         // An intact German or English second word has already returned above.
         if primary.hasPrefix("de"), let joined {
             let noun = word.capitalized
@@ -942,8 +955,12 @@ final class KeyboardController: UIInputViewController {
                 return replaceEnding(joined.source, with: joined.result)
             }
         }
-        let candidates = checker.guesses(forWordRange: range, in: word, language: primary) ?? []
-        guard let guess = TypingWord.bestCorrection(word, candidates, german: primary.hasPrefix("de")) else {
+        var candidates = checker.guesses(forWordRange: range, in: context, language: primary) ?? []
+        if german, candidates.isEmpty, (4...16).contains(word.count) {
+            let completions = checker.completions(forPartialWordRange: range, in: context, language: primary) ?? []
+            candidates = Array(completions.prefix(12).filter { $0.count == word.count + 1 })
+        }
+        guard let guess = TypingWord.bestCorrection(word, candidates, german: german, lexicon: systemWords, previous: previous) else {
             return false
         }
         return replaceEnding(word, with: guess)
