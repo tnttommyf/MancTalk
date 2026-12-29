@@ -498,6 +498,56 @@ final class KeyboardController: UIInputViewController {
     @objc private func expandPreview() {
         preview.numberOfLines = preview.numberOfLines == 0 ? 3 : 0
     }
+    // A single, non-interactive overlay. It never participates in row layout.
+    private lazy var letterPreview: UILabel = {
+        let label = UILabel()
+        label.isUserInteractionEnabled = false
+        label.isAccessibilityElement = false
+        label.textAlignment = .center
+        label.textColor = .white
+        label.layer.backgroundColor = UIColor(white: 0.33, alpha: 1).cgColor
+        label.layer.cornerCurve = .continuous
+        label.layer.shadowColor = UIColor.black.cgColor
+        label.layer.shadowOpacity = 0.24
+        label.layer.shadowRadius = 3
+        label.layer.shadowOffset = CGSize(width: 0, height: 2)
+        return label
+    }()
+    private var previewDismissal: Task<Void, Never>?
+
+    private static func previewFrame(for key: CGRect, in bounds: CGRect) -> CGRect {
+        let height = min(key.height * 1.45, key.minY - bounds.minY - 5)
+        let width = min(key.width * 1.75, key.height * 1.35, bounds.width - 6)
+        let left = min(max(bounds.minX + 3, key.midX - width / 2), bounds.maxX - width - 3)
+        return CGRect(x: left, y: key.minY - height - 3, width: width, height: height)
+    }
+
+    private func showLetterPreview(_ button: UIButton) {
+        let frame = Self.previewFrame(for: button.convert(button.bounds, to: view), in: view.bounds)
+        guard frame.width > 0, frame.height > 0 else { return }
+        previewDismissal?.cancel()
+        let label = letterPreview
+        label.frame = frame
+        label.layer.cornerRadius = frame.width * 0.24
+        label.font = .systemFont(ofSize: min(frame.width * 0.6, frame.height * 0.58), weight: .regular)
+        // Capture the displayed case before insertion changes the shift state.
+        label.text = button.title(for: .normal)
+        if label.superview == nil { view.addSubview(label) }
+        previewDismissal = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 120_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.hideLetterPreview()
+        }
+    }
+
+    private func hideLetterPreview() {
+        guard let dismissal = previewDismissal else { return }
+        dismissal.cancel()
+        previewDismissal = nil
+        letterPreview.removeFromSuperview()
+        letterPreview.text = nil
+    }
+
     private func key(_ title: String, orange: Bool = false, typing: Bool = false, action: @escaping () -> Void) -> UIButton {
         let button = MatteKey(type: .system)
         button.setTitle(title, for: .normal)
@@ -521,6 +571,11 @@ final class KeyboardController: UIInputViewController {
         button.addAction(UIAction { [weak self, weak button] _ in
             guard let self, let button else { return }
             self.commitTap()
+            if typing, self.page == .letters, title.count == 1, title.first?.isLetter == true {
+                self.showLetterPreview(button)
+            } else {
+                self.hideLetterPreview()
+            }
             guard typing else { return }
             let hasVariant = self.page == .letters ? title == "s"
                 : TypingPage.alternatives[button.currentTitle ?? ""] != nil
@@ -651,6 +706,7 @@ final class KeyboardController: UIInputViewController {
         deleteTimer = nil
     }
     override func viewWillDisappear(_ animated: Bool) {
+        hideLetterPreview()
         cancelTap()
         revisionEdit = CorrectionRevision()
         previewTask?.cancel()
