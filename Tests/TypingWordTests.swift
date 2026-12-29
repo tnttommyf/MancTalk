@@ -62,6 +62,35 @@ struct TypingWordTests {
         precondition(TypingWord.bestCorrection("Hsus", ["Haus", "Hdus"], lexicon: ["haus"]) == "Haus")
         precondition(TypingWord.bestCorrection("Hsus", [], lexicon: ["haus"]) == nil)
         precondition(TypingWord.bestCorrection("gebn", Array(repeating: "Start", count: 7) + ["geben"]) == "geben")
+        for (input, expected) in [
+            ("Woe hjtw dir", "Wie gehts dir"), ("Wiw gehts dit", "Wie gehts dir"),
+            ("Wie gehts dkr", "Wie gehts dir"), ("Wie geht’s dkr", "Wie geht’s dir"),
+            ("Wie geht es di", "Wie geht es dir"), ("Das ist ein tsz", "Das ist ein Test"),
+            ("du sollst soch nicht", "du sollst doch nicht"), ("Wo hejsz dk", "Wo gehst du"),
+            ("Was szejt heute an", "Was steht heute an"), ("Heut ist ei guter zah", "Heut ist ein guter Tag"),
+            ("Schlner tah heute", "Schöner Tag heute"), ("Paar klekne fehlet", "Paar kleine Fehler"),
+            ("jetzt rwapireirwn", "jetzt reparieren"), ("Wann konmst du", "Wann kommst du"),
+            ("Guten Abemd", "Guten Abend"), ("bei mor", "bei mir")
+        ] {
+            var output = ""
+            for token in input.split(separator: " ") {
+                if !output.isEmpty { output += " " }
+                let word = String(token)
+                let previous = TypingWord.precedingWord(in: output + word, word: word)
+                output += TypingWord.contextualMatch(word, after: previous) ?? word
+            }
+            precondition(output == expected, input + " -> " + output)
+        }
+        for text in ["Wie genau", "Wie heute", "Alles fit", "Was hast", "ist Ei", "die mopsen",
+                     "gehst du", "Wie gehts", "gehts dir", "sind wir", "gehts DKR", "gehts 123"] {
+            let word = String(text.split(separator: " ").last!)
+            let previous = TypingWord.precedingWord(in: text, word: word)
+            precondition(TypingWord.contextualMatch(word, after: previous) == nil, text)
+        }
+        precondition(TypingWord.accidentalSpace(before: "Heut ist ein ", elapsed: 0.06))
+        precondition(!TypingWord.accidentalSpace(before: "Hallo ", elapsed: 0.3))
+        precondition(!TypingWord.accidentalSpace(before: "  ", elapsed: 0.05))
+        precondition(!TypingWord.accidentalSpace(before: "Hallo. ", elapsed: 0.05))
         let joined = TypingWord.joinedWord(in: "Das ist ein wrfah", custom: [], learned: [:])
         precondition(joined?.source == "ein wrfah" && joined?.result == "einfach")
         precondition(TypingWord.joinedWord(in: "Ein wrfah", custom: [], learned: [:])?.result == "Einfach")

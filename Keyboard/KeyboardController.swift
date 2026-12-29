@@ -670,7 +670,18 @@ final class KeyboardController: UIInputViewController {
             self.refresh()
         }
     }
+    private var previousSpace: (time: TimeInterval, document: UUID, suffix: String)?
     private func insert(_ value: String) {
+        let prior = previousSpace
+        previousSpace = nil
+        if correction, value == " ", let prior,
+           prior.document == textDocumentProxy.documentIdentifier, cursorAtEnd,
+           (textDocumentProxy.selectedText ?? "").isEmpty,
+           let before = textDocumentProxy.documentContextBeforeInput,
+           before.hasSuffix(prior.suffix),
+           TypingWord.accidentalSpace(before: before, elapsed: ProcessInfo.processInfo.systemUptime - prior.time) {
+            return
+        }
         beginEditing()
         if (correction || learning), TypingWord.isBoundary(value), cursorAtEnd, (textDocumentProxy.selectedText ?? "").isEmpty,
            let before = textDocumentProxy.documentContextBeforeInput {
@@ -678,6 +689,10 @@ final class KeyboardController: UIInputViewController {
             if !revisionEdit.skipCorrection(before: before) {
                 if !correction || correctLastWord() { learnLastWord() }
             }
+        }
+        if value == " ", correction, typed.last?.isLetter == true {
+            previousSpace = (ProcessInfo.processInfo.systemUptime, textDocumentProxy.documentIdentifier,
+                             String(typed.suffix(24)) + " ")
         }
         revisionEdit.inserted(value)
         textDocumentProxy.insertText(value)
@@ -909,6 +924,13 @@ final class KeyboardController: UIInputViewController {
               !TypingWord.isFragment(word) else { return false }
         let german = target == "en"
         let previous = TypingWord.precedingWord(in: typed, word: word)
+        let contextual = german ? TypingWord.contextualMatch(word, after: previous) : nil
+        // A lowercase consonant cluster in a matching phrase can otherwise
+        // pass the system checker as an abbreviation. Respect explicit opt-outs above.
+        if let contextual, word.count == 2 || (word == word.lowercased() &&
+            !word.contains(where: { "aeiouäöüy".contains($0) })) {
+            return replaceEnding(word, with: contextual)
+        }
         if word.count == 2 {
             guard german, previous != nil else { return false }
             let (context, range) = TypingWord.spellingContext(typed, word: word)
@@ -930,13 +952,21 @@ final class KeyboardController: UIInputViewController {
            joined.source.replacingOccurrences(of: " ", with: "") == joined.result {
             return replaceEnding(joined.source, with: joined.result)
         }
-        let burst = target == "en" ? TypingWord.burstCorrection(word) : nil
+        let burst = contextual ?? (german ? TypingWord.burstCorrection(word) : nil)
         let known = (learned[word.lowercased()] ?? 0) >= 2
         if known && burst == nil { return false }
         let (context, range) = TypingWord.spellingContext(typed, word: word)
         guard let primary = spellingLanguage(german ? "de" : "en") else { return false }
         let miss = checker.rangeOfMisspelledWord(in: context, range: range, startingAt: range.location, wrap: false, language: primary)
-        if miss.location == NSNotFound { return !known }
+        if miss.location == NSNotFound {
+            // A noun expected after an adjective can also be a rare verb form.
+            if let contextual, contextual.first?.isUppercase == true,
+               word == word.lowercased(), let previous, previous.hasSuffix("e"),
+               word.dropLast() == contextual.lowercased().dropLast(), word.count >= 6 {
+                return replaceEnding(word, with: contextual)
+            }
+            return !known
+        }
         guard miss == range else { return false }
         if let burst {
             let noun = word.capitalized

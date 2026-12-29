@@ -126,7 +126,9 @@ enum TypingWord {
     verbessern genau natürlich richtig falsch zurück drücken löschen sehen sieht geht
     gucken schauen testen gehen fahren spielen treffen reden warten essen holen nehmen
     hören finden wissen verstehen lesen suchen sagen geben denken arbeiten helfen laden
-    siehst weißt meinst machst schreibst sagst hast gehts scheint andere leider Daten Wörterbuch
+    reparieren korrigieren ausprobieren installieren herunterladen funktioniert überprüfen verbessern
+    schöner schöne schönen kleine kleiner kleinen große größere Fehler Problem Probleme
+    stehen steht gehst kommst machst bist fährst willst spielst siehst weißt meinst machst schreibst sagst hast gehts scheint andere leider Daten Wörterbuch
     """
     private static let vocabulary = Dictionary(grouping: Set(frequent.split(whereSeparator: { $0.isWhitespace }).map(String.init)),
                                                by: { $0.lowercased().first! })
@@ -284,7 +286,90 @@ enum TypingWord {
     static func precedingWord(in text: String, word: String) -> String? {
         let prefix = text.suffix(80).dropLast(word.count)
         guard prefix.last == " " else { return nil }
-        return last(in: String(prefix.dropLast()))?.lowercased()
+        let preceding = prefix.dropLast()
+        let token = String(preceding.reversed().prefix(32).prefix { !$0.isWhitespace }.reversed())
+        return token.isEmpty ? nil : token.lowercased().replacingOccurrences(of: "'", with: "’")
+    }
+
+    private static let intactWords = Set(frequent.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init))
+        .union(["der", "die", "das", "wie", "wer", "was", "wir", "mir", "dir", "den", "dem", "mit", "ist", "ich", "und", "ein", "tag"])
+
+    // Possible continuations, not a table of misspellings. Compare the
+    // actual key sequence and abstain when two readings score alike.
+    private static let continuations: [String: [String]] = [
+        "was": ["steht", "geht", "machst", "hast", "willst", "kann", "soll"],
+        "wo": ["gehst", "bist", "kommst", "fährst", "steht", "ist", "sind"],
+        "wohin": ["gehst", "fährst", "willst", "geht"],
+        "wann": ["gehst", "kommst", "fährst", "geht", "ist"],
+        "wie": ["gehts", "geht", "hast", "bist", "machst", "lange", "viel", "genau"],
+        "gehts": ["dir", "euch", "ihnen", "heute", "weiter"],
+        "geht’s": ["dir", "euch", "ihnen", "heute", "weiter"],
+        "es": ["dir", "euch", "ist", "war", "geht", "klappt"],
+        "bei": ["dir", "mir", "uns", "euch"], "mit": ["dir", "mir", "uns", "euch"],
+        "sollst": ["doch", "nicht", "auch", "noch"], "kannst": ["doch", "auch", "noch"],
+        "ein": ["Test", "Tag", "Fehler", "Problem", "guter", "schöner", "kleiner"],
+        "guter": ["Tag", "Test", "Freund", "Mann"],
+        "schöner": ["Tag", "Abend", "Morgen", "Urlaub"],
+        "guten": ["Tag", "Abend", "Morgen", "Appetit"],
+        "paar": ["kleine", "kleinen", "Minuten", "Tage", "Fragen", "Fehler"],
+        "kleine": ["Fehler", "Probleme", "Sachen", "Kinder"],
+        "jetzt": ["reparieren", "korrigieren", "testen", "machen", "schreiben", "installieren"]
+    ]
+
+    static func contextualMatch(_ word: String, after previous: String?) -> String? {
+        let lower = word.lowercased()
+        guard !intactWords.contains(lower), (2...20).contains(word.count), word == lower || word == word.capitalized else { return nil }
+        if lower.count == 2 {
+            guard let previous, word == lower else { return nil }
+            if previous.hasSuffix("st"), lower.first == "d", let last = lower.last,
+               last != "u", nearby(last, "u") { return "du" }
+            if ["ist", "war", "wird"].contains(previous), "ein".hasPrefix(lower) { return "ein" }
+            if ["gehts", "geht’s", "es", "bei", "mit"].contains(previous), "dir".hasPrefix(lower) { return "dir" }
+            return nil
+        }
+        let options: [String]
+        if let previous {
+            guard let group = continuations[previous] else { return nil }
+            options = group
+        } else {
+            guard word.first?.isUppercase == true else { return nil }
+            options = ["wie", "was", "wer", "wann", "warum", "wohin", "schöner", "schönen", "guten", "hallo"]
+        }
+        let taps = Array(lower)
+        let noVowel = !lower.contains(where: { "aeiouäöü".contains($0) })
+        var best = Int.max, second = Int.max
+        var winner: String?
+        for candidate in options {
+            let key = candidate.lowercased()
+            if key == lower { return nil }
+            guard abs(key.count - taps.count) <= 1 else { continue }
+            let letters = Array(key)
+            let cost = typingCost(taps, letters)
+            let limit: Int
+            if taps.count >= 10 && taps.first == letters.first && taps.last == letters.last {
+                limit = min(32, taps.count * 3)
+            } else if noVowel && letters.count == taps.count + 1 {
+                // A missing vowel plus a short run of adjacent keys.
+                limit = 10 + (taps.count == 3 ? 4 : 12)
+            } else if taps.count == letters.count {
+                limit = previous == nil ? 4 : (taps.count < 5 ? 8 : 12)
+            } else { continue }
+            guard cost <= limit else { continue }
+            // Preserve a matching consonant sequence when a vowel is missing.
+            let score = noVowel && letters.count == taps.count + 1 && cost <= 14 ? cost - 10 : cost
+            if score < best {
+                second = best
+                best = score
+                winner = candidate
+            } else { second = min(second, score) }
+        }
+        guard let winner, second - best >= 3 else { return nil }
+        return word.first?.isUppercase == true ? winner.capitalized : winner
+    }
+
+    static func accidentalSpace(before: String, elapsed: TimeInterval) -> Bool {
+        guard elapsed >= 0, elapsed < 0.18, before.last == " " else { return false }
+        return before.dropLast().last?.isLetter == true
     }
 
     // Complete two-letter fragments only when verb agreement disambiguates
@@ -322,6 +407,7 @@ enum TypingWord {
         guard (3...40).contains(input.count), let initial = input.first,
               input.allSatisfy({ $0.isLetter }) else { return nil }
         guard original == lower || original == original.capitalized else { return nil }
+        if german, intactWords.contains(lower) { return nil }
         // The system dictionary supplies inflected forms and compounds as well.
         if german, lower.contains("ss") {
             let sharp = guesses.filter { $0.contains("ß") && $0.lowercased().replacingOccurrences(of: "ß", with: "ss") == lower }
