@@ -78,46 +78,104 @@ enum TypingWord {
         return (source, first.first?.isUppercase == true ? match.capitalized : match)
     }
 
-    static func bestCorrection(_ original: String, _ guesses: [String]) -> String? {
-        let options = guesses.prefix(5).filter { candidate in
-            candidate != original && candidate.count > 1 && candidate.allSatisfy { $0.isLetter }
-        }
-        // Prefer a close spelling to an unrelated first result.
-        if let match = options.first(where: { isCloseCorrection(original, $0) }) { return match }
-        if let first = guesses.first, options.contains(first), neighboringTypos(original, first) {
-            return first
-        }
-        guard original.count >= 6, let first = guesses.first, options.contains(first),
-              first.prefix(2).lowercased() == original.prefix(2).lowercased(),
-              first.suffix(1).lowercased() == original.suffix(1).lowercased(),
-              distance(original, first) <= 2 else { return nil }
-        return first
-    }
-
-    private static let rows = ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"].map { Array($0) }
-    static func neighboringTypos(_ original: String, _ candidate: String) -> Bool {
-        let a = original.lowercased(), b = candidate.lowercased()
-        guard a.count >= 5, a.count == b.count, a.first == b.first, a.last == b.last else { return false }
-        let differences = zip(a, b).filter { $0.0 != $0.1 }
-        return differences.count == 2 && differences.allSatisfy { left, right in
-            rows.contains { row in
-                guard let x = row.firstIndex(of: left), let y = row.firstIndex(of: right) else { return false }
-                return abs(x - y) == 1
+    // The third row is inset by two letter widths on the German keyboard.
+    private static let positions: [Character: (Int, Int)] = {
+        var result: [Character: (Int, Int)] = [:]
+        for (row, letters) in ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"].enumerated() {
+            for (column, letter) in letters.enumerated() {
+                result[letter] = (column + (row == 2 ? 2 : 0), row)
             }
         }
+        return result
+    }()
+
+    private static let frequent = """
+    nicht jetzt schon noch nochmal doch heute morgen gestern immer wieder machen wirklich einfach
+    eigentlich vielleicht auch aber wenn dann kann kannst soll muss willst möchte bitte danke
+    hallo liebe schön gerne zusammen alles deine meine haben können kommen bleiben später gerade
+    schreiben geschrieben schreibst schnell schneller langsam funktioniert klappt wechseln auswählen
+    Finger scrollen Tastatur Übersetzung Autokorrektur Korrektur Buchstaben Wörter Nachricht
+    verbessern genau natürlich richtig falsch zurück drücken löschen sehen sieht geht
+    """
+    private static let vocabulary = Dictionary(grouping: Set(frequent.split(whereSeparator: { $0.isWhitespace }).map(String.init)),
+                                               by: { $0.lowercased().first! })
+
+    private static func nearby(_ a: Character, _ b: Character) -> Bool {
+        guard let x = positions[a], let y = positions[b] else { return false }
+        return abs(x.0 - y.0) <= 1 && abs(x.1 - y.1) <= 1
     }
 
-    private static func distance(_ lhs: String, _ rhs: String) -> Int {
-        let a = Array(lhs.lowercased()), b = Array(rhs.lowercased())
-        var previous = Array(0...b.count)
+    // Weighted edit distance: an adjacent tap or swapped pair costs less than a missing key.
+    static func typingCost(_ a: [Character], _ b: [Character]) -> Int {
+        var previous = (0...b.count).map { $0 * 10 }
+        var older = previous
         for i in a.indices {
-            var row = [i + 1]
+            var row = [(i + 1) * 10]
             for j in b.indices {
-                row.append(min(row[j] + 1, previous[j + 1] + 1, previous[j] + (a[i] == b[j] ? 0 : 1)))
+                let substitution = a[i] == b[j] ? 0 : (nearby(a[i], b[j]) ? 4 : 13)
+                var cost = min(row[j] + 10, previous[j + 1] + 10, previous[j] + substitution)
+                if i > 0, j > 0, a[i] == b[j - 1], a[i - 1] == b[j] {
+                    cost = min(cost, older[j - 1] + 5)
+                }
+                row.append(cost)
             }
+            older = previous
             previous = row
         }
         return previous[b.count]
+    }
+
+    static func bestCorrection(_ original: String, _ guesses: [String], german: Bool = false) -> String? {
+        let lower = original.lowercased()
+        let input = Array(lower)
+        guard (3...40).contains(input.count), let initial = input.first,
+              input.allSatisfy({ $0.isLetter }) else { return nil }
+        guard original == lower || original == original.capitalized else { return nil }
+        var options = Array(guesses.prefix(6))
+        if german {
+            options += vocabulary[initial] ?? []
+            if input.count == 3 { options += ["wie", "die", "der", "das", "den", "und", "ich", "mit"] }
+        }
+        var seen = Set<String>()
+        var winner: String?
+        var best = Int.max, second = Int.max
+        for candidate in options {
+            let key = candidate.lowercased()
+            guard seen.insert(key).inserted, key != lower, candidate.allSatisfy({ $0.isLetter }),
+                  key.count >= 2, abs(input.count - key.count) <= (input.count >= 10 ? 3 : 2) else { continue }
+            let letters = Array(key)
+            var cost = typingCost(input, letters)
+            // Discount a duplicated tap in long words with a clear match.
+            if input.count >= 10, cost > 34, key.first == initial {
+                for i in input.indices.dropFirst() where input[i] == input[i - 1] {
+                    var single = input
+                    single.remove(at: i)
+                    cost = min(cost, typingCost(single, letters) + 3)
+                    break
+                }
+            }
+            let system = guesses.prefix(6).contains(candidate)
+            let limit: Int
+            switch input.count {
+            case 3: limit = system ? 10 : 8
+            case 4...5: limit = 10
+            case 6...7: limit = 20
+            case 8...10: limit = 20
+            default: limit = 37
+            }
+            guard cost <= limit else { continue }
+            let droppedEnd = input.count >= 10 && letters.dropLast().last == input.last
+            if cost > 14 && (key.first != initial || (key.last != input.last && !droppedEnd)) { continue }
+            if cost >= 20 && input.count < 8 && key.prefix(2) != lower.prefix(2) { continue }
+            if !system && input.count > 3 && key.last != input.last && !droppedEnd && cost > 5 { continue }
+            if cost < best {
+                second = best
+                best = cost
+                winner = candidate
+            } else { second = min(second, cost) }
+        }
+        guard let winner, second - best >= 3 else { return nil }
+        return original.first?.isUppercase == true ? winner.capitalized : winner
     }
 
     static func last(in text: String) -> String? {

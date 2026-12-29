@@ -66,7 +66,15 @@ struct TypingWordTests {
         precondition(TypingWord.isBoundary(" ") && TypingWord.isBoundary("!"))
         precondition(!TypingWord.isBoundary("@"))
         precondition(TypingWord.bestCorrection("nocjt", ["nicht"]) == "nicht")
-        precondition(!TypingWord.neighboringTypos("naxht", "nicht"))
+        precondition(TypingWord.bestCorrection("naxht", ["nicht"]) == nil)
+        for (input, expected) in [("nkcjt", "nicht"), ("Novjmal", "Nochmal"), ("fie", "die"),
+                                  ("qiw", "wie"), ("svjbell", "schnell"), ("svvriben", "schreiben"),
+                                  ("wwcjseln", "wechseln"), ("aitokrekktu", "Autokorrektur")] {
+            precondition(TypingWord.bestCorrection(input, [], german: true) == expected, input)
+        }
+        precondition(TypingWord.bestCorrection("nIcHt", ["nicht"], german: true) == nil)
+        precondition(TypingWord.bestCorrection("Hsus", ["Haus", "Hdus"]) == nil)
+        precondition(TypingWord.bestCorrection("svvriben", [], german: false) == nil)
         precondition(TypingWord.bestCorrection("nciht", ["Norden", "nicht"]) == "nicht")
         precondition(TypingWord.bestCorrection("nciht", ["nicht"]) == "nicht")
         precondition(TypingWord.bestCorrection("schnebll", ["schnell"]) == "schnell")

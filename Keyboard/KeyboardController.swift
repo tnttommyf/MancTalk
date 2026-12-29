@@ -65,71 +65,7 @@ final class KeyboardController: UIInputViewController {
     }
     private var buttonColor = ButtonColor(rawValue: UserDefaults.standard.string(forKey: "menuAccentMode") ?? "") ?? .automatic
     private weak var translationKey: UIButton?
-    private enum MenuEmoji: String, CaseIterable {
-        case bee = "🐝"
-        case santa = "🎅"
-        case spring = "🌸"
-        case snowman = "⛄"
-        case halloween = "🎃"
-        case easter = "🐣"
-        case summer = "☀️"
-        case autumn = "🍂"
-        case heart = "❤️"
-        case star = "⭐"
-        case moon = "🌙"
-        case rainbow = "🌈"
-        case butterfly = "🦋"
-        case ladybug = "🐞"
-        case cat = "🐱"
-        case dog = "🐶"
-        case fox = "🦊"
-        case panda = "🐼"
-        case crown = "👑"
-        case tree = "🎄"
-
-        var accent: Int {
-            switch self {
-            case .bee: return 0xFFA636
-            case .santa, .heart, .ladybug: return 0xFF7075
-            case .spring: return 0xFFA7CD
-            case .snowman: return 0xA9DEFF
-            case .halloween, .fox: return 0xFF923D
-            case .easter, .summer, .star, .crown: return 0xFFD355
-            case .autumn, .cat: return 0xF5A86B
-            case .moon, .rainbow: return 0xC4ABFF
-            case .butterfly: return 0x70BEFF
-            case .dog: return 0xDEB28F
-            case .panda: return 0xE2E5EB
-            case .tree: return 0x64D39A
-            }
-        }
-
-        var accessibilityName: String {
-            switch self {
-            case .bee: return "Biene"
-            case .santa: return "Weihnachtsmann"
-            case .spring: return "Frühlingsblüte"
-            case .snowman: return "Schneemann"
-            case .halloween: return "Halloween-Kürbis"
-            case .easter: return "Osterküken"
-            case .summer: return "Sonne"
-            case .autumn: return "Herbstlaub"
-            case .heart: return "Herz"
-            case .star: return "Stern"
-            case .moon: return "Mond"
-            case .rainbow: return "Regenbogen"
-            case .butterfly: return "Schmetterling"
-            case .ladybug: return "Marienkäfer"
-            case .cat: return "Katze"
-            case .dog: return "Hund"
-            case .fox: return "Fuchs"
-            case .panda: return "Panda"
-            case .crown: return "Krone"
-            case .tree: return "Weihnachtsbaum"
-            }
-        }
-    }
-    private var menuEmoji = MenuEmoji(rawValue: UserDefaults.standard.string(forKey: "menuButtonEmoji") ?? "") ?? .bee
+    private var menuEmoji = MenuEmoji.saved(UserDefaults.standard.string(forKey: "menuButtonEmoji"))
     private weak var menuEmojiKey: UIButton?
 
     private func applyButtonColor() {
@@ -179,37 +115,28 @@ final class KeyboardController: UIInputViewController {
         menuEmojiKey?.accessibilityLabel = "MancTalk-Menü, " + menuEmoji.accessibilityName
     }
 
-    private func menuEmojiPicker(page: Int? = nil) {
-        let all = MenuEmoji.allCases
-        let size = 5
-        let count = (all.count + size - 1) / size
-        let current = page ?? ((all.firstIndex(of: menuEmoji) ?? 0) / size)
-        let emojis = Array(all.dropFirst(current * size).prefix(size))
-        options(emojis.map { $0.rawValue } + ["➡"]) { [weak self] value in
+    private func showEmojiStrip(forMenu: Bool) {
+        resetMenuRow()
+        menuTitle.isHidden = true
+        let symbols = forMenu ? MenuEmoji.all.map { $0.rawValue } : MenuEmoji.chat
+        let strip = EmojiStrip(symbols: symbols, current: forMenu ? menuEmoji.rawValue : nil) { [weak self] value in
             guard let self else { return }
-            if value == "➡" {
-                self.menuEmojiPicker(page: (current + 1) % count)
+            if !forMenu {
+                self.commitTap()
+                self.insert(value)
                 return
             }
-            guard let emoji = MenuEmoji(rawValue: value) else { return }
-            self.menuEmoji = emoji
-            UserDefaults.standard.set(emoji.rawValue, forKey: "menuButtonEmoji")
+            self.menuEmoji = MenuEmoji.saved(value)
+            UserDefaults.standard.set(value, forKey: "menuButtonEmoji")
             self.applyMenuEmoji()
             self.menuRow.isHidden = true
-            self.menuTitle.isHidden = true
         }
-        menuRow.arrangedSubviews.last?.accessibilityLabel = "Nächste Emoji-Seite"
-        for (index, view) in menuRow.arrangedSubviews.enumerated() {
-            guard let button = view as? UIButton, index < emojis.count else { continue }
-            let emoji = emojis[index]
-            button.titleLabel?.font = .systemFont(ofSize: 22)
-            button.accessibilityLabel = emoji.accessibilityName
-            if emoji == menuEmoji {
-                button.layer.borderWidth = 2
-                button.layer.borderColor = UIColor.white.withAlphaComponent(0.7).cgColor
-                button.accessibilityTraits.insert(.selected)
-            }
-        }
+        let close = key("✕") { [weak self] in self?.menuRow.isHidden = true }
+        close.accessibilityLabel = "Schließen"
+        close.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        menuRow.distribution = .fill
+        menuRow.addArrangedSubview(strip)
+        menuRow.addArrangedSubview(close)
     }
 
     private var page = TypingPage.letters
@@ -287,8 +214,27 @@ final class KeyboardController: UIInputViewController {
             } catch { /* Retain the last successful offline dictionary. */ }
         }
     }
+    // Keep system lexicon entries local. They are never appended to translation requests.
+    private var systemWords = Set<String>()
+    private var requestedLexicon = false
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if !requestedLexicon {
+            requestedLexicon = true
+            requestSupplementaryLexicon { [weak self] lexicon in
+                var terms = Set<String>()
+                for entry in lexicon.entries {
+                    for text in [entry.userInput, entry.documentText] {
+                        for word in text.split(whereSeparator: { !$0.isLetter }) where word.count >= 3 {
+                            terms.insert(word.lowercased())
+                        }
+                    }
+                }
+                let localTerms = terms
+                DispatchQueue.main.async { self?.systemWords = localTerms }
+            }
+        }
         syncCase()
         fetchDictionary(force: true)
     }
@@ -460,7 +406,8 @@ final class KeyboardController: UIInputViewController {
             }
         }
         // Two 5pt insets, the 42pt translation header and its 8pt gap.
-        let desired: CGFloat = 60 + 619 * scale + (menuVisible ? (compact ? 66 : 106) : 0)
+        let menuHeight: CGFloat = menuTitle.isHidden ? 56 + stack.spacing : (compact ? 66 : 106)
+        let desired: CGFloat = 60 + 619 * scale + (menuVisible ? menuHeight : 0)
         if preferredHeight?.constant != desired { preferredHeight?.constant = desired }
     }
     private func isCapitalStart() -> Bool {
@@ -855,11 +802,15 @@ final class KeyboardController: UIInputViewController {
         translated = nil
         preview.text = "⇄ Original wiederherstellen"
     }
-    private func options(_ values: [String], select: @escaping (String) -> Void) {
+    private func resetMenuRow() {
         menuRow.arrangedSubviews.forEach { menuRow.removeArrangedSubview($0); $0.removeFromSuperview() }
         menuRow.isHidden = false
-        menuTitle.isHidden = false
         menuRow.spacing = 5
+    }
+    private func options(_ values: [String], select: @escaping (String) -> Void) {
+        resetMenuRow()
+        menuRow.distribution = .fillEqually
+        menuTitle.isHidden = false
         let main = values == ["Sprachstil", "Kopiert", "Einstellungen"]
         for value in values {
             let labels = ["Sprachstil": "🇬🇧\nSprachstil\nStil & Stimmung", "Kopiert": "📋\nKopiert\nText übersetzen", "Einstellungen": "⚙️\nEinstellungen\nTastatur anpassen"]
@@ -876,13 +827,7 @@ final class KeyboardController: UIInputViewController {
         }
     }
     private func emojiMenu() {
-        options(["😂","❤️","😘","🥰","👍","🐝","😊","➡"]) { [weak self] value in
-            if value == "➡" {
-                self?.options(["🔥","😎","🙈","🤣","😢","😍","🎬","✕"]) { [weak self] emoji in
-                    if emoji == "✕" { self?.menuRow.isHidden = true; self?.menuTitle.isHidden = true } else { self?.insert(emoji) }
-                }
-            } else { self?.insert(value) }
-        }
+        showEmojiStrip(forMenu: false)
     }
     private func learnLastWord() {
         guard learning, let word = TypingWord.last(in: typed), word.count <= 40, word.allSatisfy({ $0.isLetter }) else { return }
@@ -896,8 +841,11 @@ final class KeyboardController: UIInputViewController {
     private func correctLastWord() -> Bool {
         guard let word = TypingWord.last(in: typed), word.count > 2 else { return false }
         let custom = customWords
-        guard !TypingWord.isProtected(word, custom: custom), !TypingWord.isFragment(word) else { return false }
-        let joined = target == "en" ? TypingWord.joinedWord(in: typed, custom: custom, learned: learned) : nil
+        guard !systemWords.contains(word.lowercased()), !TypingWord.isProtected(word, custom: custom),
+              !TypingWord.isFragment(word) else { return false }
+        let joined = target == "en" ? TypingWord.joinedWord(in: typed, custom: custom, learned: learned).flatMap { pair in
+            pair.source.split(separator: " ").contains { systemWords.contains($0.lowercased()) } ? nil : pair
+        } : nil
         if let joined, let prefix = joined.source.split(separator: " ").first,
            TypingWord.isFragment(String(prefix)),
            joined.source.replacingOccurrences(of: " ", with: "") == joined.result {
@@ -925,10 +873,9 @@ final class KeyboardController: UIInputViewController {
             }
         }
         let candidates = checker.guesses(forWordRange: range, in: word, language: primary) ?? []
-        let common = ["nicht", "jetzt", "schon", "heute", "immer", "wieder", "machen", "schreiben", "schnell", "einfach"]
-        let fallback = common.first { TypingWord.neighboringTypos(word, $0) }
-        let local = word.first?.isUppercase == true ? fallback?.capitalized : fallback
-        guard let guess = TypingWord.bestCorrection(word, candidates) ?? local else { return false }
+        guard let guess = TypingWord.bestCorrection(word, candidates, german: primary.hasPrefix("de")) else {
+            return false
+        }
         return replaceEnding(word, with: guess)
     }
     private func replaceEnding(_ word: String, with guess: String) -> Bool {
@@ -975,7 +922,7 @@ final class KeyboardController: UIInputViewController {
                     if value == "Verbinden" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.importConnection(); return }
                     if value == "Diktat" { self.menuRow.isHidden = true; self.menuTitle.isHidden = true; self.captureDraft(); return }
                     if value == "Farbe" { self.buttonColorMenu(); return }
-                    if value == "Emoji" { self.menuEmojiPicker(); return }
+                    if value == "Emoji" { self.showEmojiStrip(forMenu: true); return }
                     if value == "➡" { self.extraSettings(); return }
                     if value == "Live" { self.live.toggle(); UserDefaults.standard.set(self.live, forKey: "live") }
                     self.menuRow.isHidden = true; self.menuTitle.isHidden = true

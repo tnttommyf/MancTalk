@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test typing and correction boundaries
         run: swiftc Keyboard/TypingWord.swift Tests/TypingWordTests.swift -o /tmp/manctalk-word-tests && /tmp/manctalk-word-tests
+      - name: Test emoji catalog and saved choices
+        run: swiftc Keyboard/MenuEmoji.swift Tests/MenuEmojiTests.swift -o /tmp/manctalk-menu-tests && /tmp/manctalk-menu-tests
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: xcodebuild -project MancTalk.xcodeproj -scheme MancTalk -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
@@ -49,15 +51,15 @@ jobs:
               with p.open("wb") as f:
                   plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
           PY
-          ditto -c -k --keepParent Payload MancTalk-6-Kompakt.ipa
+          ditto -c -k --keepParent Payload MancTalk-25.ipa
           python3 - <<'PY'
           import zipfile, plistlib
-          with zipfile.ZipFile("MancTalk-6-Kompakt.ipa") as z:
+          with zipfile.ZipFile("MancTalk-25.ipa") as z:
               for p in ("Payload/MancTalk.app/Info.plist", "Payload/MancTalk.app/PlugIns/Keyboard.appex/Info.plist"):
                   assert plistlib.loads(z.read(p))["CFBundleDisplayName"].strip()
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: MancTalk-6-Kompakt
-          path: MancTalk-6-Kompakt.ipa
+          name: MancTalk-25
+          path: MancTalk-25.ipa
           retention-days: 7
