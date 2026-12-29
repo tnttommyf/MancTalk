@@ -181,6 +181,7 @@ final class KeyboardController: UIInputViewController {
     private var apostrophes = UserDefaults.standard.object(forKey: "apostrophes") as? Bool ?? true
     private var correction = UserDefaults.standard.object(forKey: "correction") as? Bool ?? true
     private let checker = UITextChecker()
+    private var rejectedWords = Set(UserDefaults.standard.stringArray(forKey: "rejectedCorrections") ?? [])
     private var learned = UserDefaults.standard.dictionary(forKey: "learnedWords") as? [String: Int] ?? [:]
     private var revisionEdit = CorrectionRevision()
     private var lastCorrection: (original: String, corrected: String)?
@@ -897,10 +898,11 @@ final class KeyboardController: UIInputViewController {
     private func correctLastWord() -> Bool {
         guard let word = TypingWord.last(in: typed), word.count > 2 else { return false }
         let custom = customWords
-        guard !systemWords.contains(word.lowercased()), !TypingWord.isProtected(word, custom: custom),
+        guard !rejectedWords.contains(word.lowercased()), !systemWords.contains(word.lowercased()), !TypingWord.isProtected(word, custom: custom),
               !TypingWord.isFragment(word) else { return false }
         // Run before learned counts and bilingual spell checks can accept the typo.
-        if target == "en", let spelling = TypingWord.germanSpelling(word) ?? TypingWord.contextCorrection(word, in: typed) {
+        if target == "en", let spelling = TypingWord.germanSpelling(word) ?? TypingWord.contextCorrection(word, in: typed)
+            ?? TypingWord.localCorrection(word, in: typed) {
             return replaceEnding(word, with: spelling)
         }
         let joined = target == "en" ? TypingWord.joinedWord(in: typed, custom: custom, learned: learned).flatMap { pair in
@@ -911,7 +913,9 @@ final class KeyboardController: UIInputViewController {
            joined.source.replacingOccurrences(of: " ", with: "") == joined.result {
             return replaceEnding(joined.source, with: joined.result)
         }
-        guard (learned[word.lowercased()] ?? 0) < 2 else { return false }
+        let burst = target == "en" ? TypingWord.burstCorrection(word) : nil
+        let known = (learned[word.lowercased()] ?? 0) >= 2
+        if known && burst == nil { return false }
         let range = NSRange(word.startIndex..., in: word)
         let available = UITextChecker.availableLanguages
         func language(_ code: String) -> String? {
@@ -919,8 +923,14 @@ final class KeyboardController: UIInputViewController {
         }
         guard let primary = language(target == "en" ? "de" : "en") else { return false }
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: primary)
-        if miss.location == NSNotFound { return true }
+        if miss.location == NSNotFound { return !known }
         guard miss == range else { return false }
+        if let burst {
+            let noun = word.capitalized
+            if noun != word, checker.rangeOfMisspelledWord(in: noun, range: NSRange(noun.startIndex..., in: noun),
+                startingAt: 0, wrap: false, language: primary).location == NSNotFound { return !known }
+            return replaceEnding(word, with: burst)
+        }
         if let other = language(target == "en" ? "en" : "de"),
            checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: other).location == NSNotFound { return true }
         // An intact German or English second word has already returned above.
@@ -996,11 +1006,13 @@ final class KeyboardController: UIInputViewController {
             guard let self else { return }
                     if value == "Großschrift" { self.capitalization.toggle(); UserDefaults.standard.set(self.capitalization, forKey: "capitalization") } else if value == "Lernen" { self.learning.toggle(); UserDefaults.standard.set(self.learning, forKey: "learning") } else if value == "Wörter" { self.options(["Lernen löschen", "Korrektur zurück"]) { [weak self] option in
                         guard let self else { return }
-                        if option == "Lernen löschen" { self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
+                        if option == "Lernen löschen" { self.rejectedWords.removeAll(); UserDefaults.standard.removeObject(forKey: "rejectedCorrections"); self.learned.removeAll(); UserDefaults.standard.removeObject(forKey: "learnedWords") }
                         else if let last = self.lastCorrection, self.typed.hasSuffix(last.corrected + " "), self.textDocumentProxy.documentContextBeforeInput?.hasSuffix(last.corrected + " ") == true {
                             for _ in last.corrected + " " { self.textDocumentProxy.deleteBackward() }
                             self.textDocumentProxy.insertText(last.original + " ")
                             self.typed = String(self.typed.dropLast(last.corrected.count + 1)) + last.original + " "
+                            self.rejectedWords.insert(last.original.lowercased())
+                            UserDefaults.standard.set(Array(self.rejectedWords), forKey: "rejectedCorrections")
                             self.learned[last.original.lowercased()] = 2
                             UserDefaults.standard.set(self.learned, forKey: "learnedWords")
                             self.revisionEdit = CorrectionRevision()

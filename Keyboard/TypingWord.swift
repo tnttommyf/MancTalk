@@ -168,6 +168,86 @@ enum TypingWord {
         return previous == nil && word.first?.isUppercase == true ? match.capitalized : match
     }
 
+    // Index omissions once. Only unambiguous forms of common replies qualify.
+    private static let missingVowels: [String: Set<String>] = {
+        var index = [String: Set<String>]()
+        for word in ["nein", "danke", "bitte", "hallo", "gerne", "super", "genau", "wirklich", "schon", "heute"] {
+            var letters = Array(word)
+            for i in 1..<(letters.count - 1) where "aeiou".contains(letters[i]) {
+                let dropped = letters.remove(at: i)
+                index[String(letters), default: []].insert(word)
+                letters.insert(dropped, at: i)
+            }
+        }
+        return index
+    }()
+
+    // Evaluate high-confidence local matches before bilingual dictionary vetoes.
+    static func localCorrection(_ word: String, in text: String) -> String? {
+        let lower = word.lowercased()
+        guard (3...16).contains(word.count), word == lower || word == word.capitalized,
+              let first = lower.first else { return nil }
+        let prefix = text.suffix(64).dropLast(word.count)
+        let previous = prefix.last == " " ? last(in: String(prefix.dropLast()))?.lowercased() : nil
+        func styled(_ result: String) -> String {
+            word.first?.isUppercase == true ? result.capitalized : result
+        }
+        if previous == "ich", ["nin", "vin"].contains(lower) {
+            return "bin"
+        }
+        if let options = missingVowels[lower], options.count == 1, let match = options.first {
+            return styled(match)
+        }
+        // A verb followed by an adverb, e.g. "geht auch". Keep imperatives
+        // intact outside that context, even when the first keys are adjacent.
+        if let previous, ["geht", "klappt", "funktioniert", "ist", "war", "gehts", "sind", "wird", "kann", "könnte", "macht"].contains(previous) {
+            let adverbs = ["auch", "schon", "immer"]
+            if !adverbs.contains(lower), let match = adverbs.first(where: {
+                $0.dropFirst() == lower.dropFirst() && nearby(first, $0.first!)
+            }) { return styled(match) }
+        }
+        return nil
+    }
+
+    // Only rank these broader matches after the primary spell checker has
+    // rejected the original, including its capitalized German noun form.
+    static func burstCorrection(_ word: String) -> String? {
+        let lower = word.lowercased()
+        let input = Array(lower)
+        guard (4...16).contains(input.count), word == lower || word == word.capitalized,
+              let first = lower.first, let candidates = vocabulary[first] else { return nil }
+        var result: String?
+        for candidate in candidates {
+            let key = candidate.lowercased()
+            if key == lower { return nil }
+            guard key.count >= 4, key.prefix(2) == lower.prefix(2) else { continue }
+            let letters = Array(key)
+            func aligned(_ taps: [Character]) -> Bool {
+                var differences = 0
+                for i in letters.indices where letters[i] != taps[i] {
+                    differences += 1
+                    if differences > 2 || !nearby(letters[i], taps[i]) { return false }
+                }
+                return true
+            }
+            if input.count == letters.count {
+                guard input.last == letters.last, aligned(input) else { continue }
+            } else if input.count == letters.count + 1, letters.count >= 5 {
+                // In a rapid burst, allow one extra tap plus neighbouring keys.
+                // Require a repeated tap and keep the first two letters fixed.
+                guard zip(input, input.dropFirst()).contains(where: { $0 == $1 }),
+                      input.indices.dropFirst(2).contains(where: { index in
+                          var shorter = input
+                          shorter.remove(at: index)
+                          return aligned(shorter)
+                      }) else { continue }
+            } else { continue }
+            guard result == nil else { return nil }
+            result = candidate
+        }
+        return result.map { word.first?.isUppercase == true ? $0.capitalized : $0 }
+    }
+
     // Weighted edit distance: an adjacent tap or swapped pair costs less than a missing key.
     static func typingCost(_ a: [Character], _ b: [Character]) -> Int {
         var previous = (0...b.count).map { $0 * 10 }

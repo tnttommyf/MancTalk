@@ -23,6 +23,25 @@ struct TypingWordTests {
             precondition(TypingWord.bestCorrection(input, [expected], german: true) == expected, input)
         }
         precondition(TypingWord.bestCorrection("jezzz", [], german: true) == "jetzt")
+        for (text, expected) in [("Jezzez", "Jetzt"), ("nin", "nein"), ("hallo nin", "nein"),
+                                 ("ich nin", "bin"), ("Jezut", "Jetzt"), ("geht such", "auch"),
+                                 ("nicjt", "nicht"), ("gejt", "geht"), ("dnke", "danke"),
+                                 ("btte", "bitte"), ("klappt such", "auch"), ("heutee", "heute")] {
+            let word = TypingWord.last(in: text)!
+            precondition((TypingWord.localCorrection(word, in: text) ?? TypingWord.burstCorrection(word)) == expected, text)
+        }
+        for text in ["ich such", "Such", "eine Nuss", "bin", "nein", "nun", "Jezabc", "NIN", "hallo",
+                     "ich leide", "ich hin", "geht Koch", "glich", "Filter", "bitten", "macht auch", "auch", "Samma", "Jürgen", "heute", "jetzt", "danke"] {
+            precondition(TypingWord.localCorrection(TypingWord.last(in: text)!, in: text) == nil, text)
+        }
+        var sentence = ""
+        for word in ["Jezut", "geht", "such", "nicjt"] {
+            let draft = sentence + word
+            let corrected = TypingWord.germanSpelling(word) ?? TypingWord.contextCorrection(word, in: draft)
+                ?? TypingWord.localCorrection(word, in: draft) ?? TypingWord.burstCorrection(word) ?? word
+            sentence += corrected + " "
+        }
+        precondition(sentence == "Jetzt geht auch nicht ")
         let joined = TypingWord.joinedWord(in: "Das ist ein wrfah", custom: [], learned: [:])
         precondition(joined?.source == "ein wrfah" && joined?.result == "einfach")
         precondition(TypingWord.joinedWord(in: "Ein wrfah", custom: [], learned: [:])?.result == "Einfach")
