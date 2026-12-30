@@ -31,6 +31,8 @@ jobs:
         run: swiftc Keyboard/TypingWord.swift Tests/TypingWordTests.swift -o /tmp/manctalk-word-tests && /tmp/manctalk-word-tests
       - name: Test emoji catalog and saved choices
         run: swiftc Keyboard/MenuEmoji.swift Tests/MenuEmojiTests.swift -o /tmp/manctalk-menu-tests && /tmp/manctalk-menu-tests
+      - name: Test live translation request timing and reuse
+        run: swiftc Keyboard/LiveTranslation.swift Tests/LiveTranslationTests.swift -o /tmp/manctalk-live-tests && /tmp/manctalk-live-tests
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: xcodebuild -project MancTalk.xcodeproj -scheme MancTalk -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
@@ -51,15 +53,15 @@ jobs:
               with p.open("wb") as f:
                   plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
           PY
-          ditto -c -k --keepParent Payload MancTalk-30.ipa
+          ditto -c -k --keepParent Payload MancTalk-31.ipa
           python3 - <<'PY'
           import zipfile, plistlib
-          with zipfile.ZipFile("MancTalk-30.ipa") as z:
+          with zipfile.ZipFile("MancTalk-31.ipa") as z:
               for p in ("Payload/MancTalk.app/Info.plist", "Payload/MancTalk.app/PlugIns/Keyboard.appex/Info.plist"):
                   assert plistlib.loads(z.read(p))["CFBundleDisplayName"].strip()
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: MancTalk-30
-          path: MancTalk-30.ipa
+          name: MancTalk-31
+          path: MancTalk-31.ipa
           retention-days: 7
